@@ -4,13 +4,14 @@
 import { slideKey, splitSlides, parseInline, headingText, safeUrl, slideLayout, kpiParts, footnoteDefinitions, listTag, slideContentFit } from "./core.js";
 import { resolveFence } from "./fence.js";
 import { scanSlides } from "./checks.js";
-import { fetchPresentationImage, presentationImageUrl } from "./remote-images.js";
+import { customImageOrigin, fetchPresentationImage, presentationImageUrl } from "./remote-images.js";
 
 const view = window.typora.view;
 const SLIDE_W = 1280;
 const SLIDE_H = 720;
 
 const state = { slides: [], index: 0, theme: view.theme };
+let imageOrigin = null;
 let imageResults = new Map();
 const remoteImages = new Map();
 const scrollablePages = new Map();
@@ -168,7 +169,7 @@ function renderInline(parent, nodes) {
         break;
       }
       case "image": {
-        const remote = presentationImageUrl(node.src);
+        const remote = presentationImageUrl(node.src, imageOrigin);
         const src = remote ?? safeUrl(node.src, { image: true });
         if (src) {
           const img = el("img");
@@ -188,7 +189,7 @@ function renderInline(parent, nodes) {
           }
           let image = remoteImages.get(remote);
           if (!image) {
-            image = fetchPresentationImage(remote, (url, options) => view.fetch(url, options));
+            image = fetchPresentationImage(remote, (url, options) => view.fetch(url, options), imageOrigin);
             if (remoteImages.size >= 12) remoteImages.delete(remoteImages.keys().next().value);
             remoteImages.set(remote, image);
           }
@@ -479,7 +480,7 @@ const checksSummary = document.getElementById("checks-summary");
 const checksList = document.getElementById("checks-list");
 
 function renderChecks() {
-  const checks = scanSlides(state.slides, imageResults);
+  const checks = scanSlides(state.slides, imageResults, imageOrigin);
   for (const [index, key] of scrollablePages) {
     const slide = state.slides[index];
     if (!slide || slideKey(slide) !== key) {
@@ -651,6 +652,14 @@ async function applySettings() {
   try {
     const settings = await view.settings?.();
     document.body.classList.toggle("mascot", Boolean(settings?.showMascot));
+    const nextOrigin = customImageOrigin(settings?.presentationImageOrigin);
+    if (nextOrigin !== imageOrigin) {
+      imageOrigin = nextOrigin;
+      imageResults = new Map();
+      remoteImages.clear();
+      show(state.index);
+      renderChecks();
+    }
   } catch {
     document.body.classList.remove("mascot");
   }

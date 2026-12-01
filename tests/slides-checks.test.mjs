@@ -97,3 +97,17 @@ test("reports allowed CDN images only after they fail", () => {
   assert.deepEqual(scanSlides(slides), []);
   assert.match(scanSlides(slides, new Map([[src, "failed"]]))[0].message, /外链图片加载失败/);
 });
+
+test("custom image origin allows only an exact HTTPS origin", async () => {
+  const { fetchPresentationImage, presentationImageUrl } = await import("../advanced/ignorance.advanced/slides/remote-images.js");
+  const origin = "https://img.example.com";
+  const url = origin + "/test.png";
+  assert.equal(presentationImageUrl(url, origin), url);
+  for (const invalid of [origin + "/path", origin + "?query", "https://*.example.com", "http://img.example.com"]) {
+    assert.equal(presentationImageUrl(url, invalid), null);
+  }
+  assert.equal(presentationImageUrl("https://other.img.example.com/test.png", origin), null);
+  assert.equal(scanSlides([{ nodes: [block("paragraph", "p", "![样例](" + url + ")")] }], new Map([[url, "failed"]]), origin)[0]?.message,
+    "外链图片加载失败（img.example.com）");
+  await assert.rejects(fetchPresentationImage(url, async () => ({ ok: true, url: "https://pbs.twimg.com/test.png" }), origin));
+});

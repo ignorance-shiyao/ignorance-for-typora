@@ -5,7 +5,7 @@ import { mermaidKind } from "./diagrams.js";
 
 const INLINE_BLOCKS = new Set(["heading", "paragraph", "table_cell"]);
 
-export function scanSlides(slides, imageResults = new Map()) {
+export function scanSlides(slides, imageResults = new Map(), customOrigin) {
   const checks = [];
   for (const [index, slide] of slides.entries()) {
     function add(blockId, kind, severity, message) {
@@ -19,10 +19,10 @@ export function scanSlides(slides, imageResults = new Map()) {
         const src = safeUrl(node.src, { image: true });
         const label = node.alt ? `「${node.alt}」` : "";
         const host = /^https?:\/\/([^/?#]+)/i.exec(String(node.src).trim())?.[1];
-        const remote = presentationImageUrl(node.src);
+        const remote = presentationImageUrl(node.src, customOrigin);
         if (remote) {
           if (imageResults.get(remote) === "failed") {
-            add(blockId, "image-remote", "error", "外链图片加载失败（pbs.twimg.com）");
+            add(blockId, "image-remote", "error", `外链图片加载失败（${new URL(remote).hostname}）`);
           }
         } else if (host) {
           // Typora's extension frame blocks remote image requests.

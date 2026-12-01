@@ -664,6 +664,12 @@
           ],
           "default": 1
         },
+        "presentationImageOrigin": {
+          "type": "string",
+          "title": "演示图片自定义来源",
+          "description": "填写一个 HTTPS 来源，如 https://images.example.com，留空则仅加载内置来源。",
+          "default": ""
+        },
         "showMascot": {
           "type": "boolean",
           "default": false,
@@ -743,6 +749,6 @@
   },
   "permissions": {
     "document": "write",
-    "network": ["https://pbs.twimg.com"]
+    "network": ["https://pbs.twimg.com", "{config.presentationImageOrigin}"]
   }
 }
