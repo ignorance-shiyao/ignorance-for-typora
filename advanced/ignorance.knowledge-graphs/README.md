@@ -1,6 +1,6 @@
 # Ignorance Knowledge Graphs
 
-A side-panel graph of the notes in your workspace folder. Notes are nodes; `[[wiki]]` links, Markdown links and front-matter `parent:` / `up:` are edges. Everything is computed locally and no network access is requested. (The UI is in Simplified Chinese.)
+A side-panel graph of the notes in your workspace folder. Notes are nodes; `[[wiki]]` links, Markdown links and front-matter `parent:` / `up:` are edges. Graph indexing, layout, filtering and rendering run locally with no `network` permission; an optional model suggestion feature (off by default) sends the selected note excerpt and candidate paths to the model configured in Typora AI settings only when explicitly clicked. (The UI is in Simplified Chinese.)
 
 用于 Typora 2.0 的工作区双链关系图。打开文件夹后建立索引，在侧栏「图谱」视图里查看当前笔记的局部图或整个工作区的全局图。
 
@@ -10,7 +10,7 @@ A side-panel graph of the notes in your workspace folder. Notes are nodes; `[[wi
 - 左侧目录树顶部的色条按目录显示笔记占比，点色条或目录前的色块只看这个目录，再点一次恢复。
 - 笔记超过 60 篇时，孤立笔记不画在图上，收在画布左下角的「孤立 · N」胶囊里，点开后按名称列出。
 - 图谱画布获得焦点后，方向键选中相邻方向最近的笔记，Esc 取消选择；全屏按钮或 Esc 进出全屏。
-- 图谱计算全部在本机完成，不访问网络。
+- 图谱索引、布局、筛选与渲染全部在本机完成，不申请 `network` 权限；仅在主动开启设置并点击「整理建议」时才会调用「智能」里已选的模型。
 
 ## 模型整理建议
 

@@ -160,6 +160,7 @@ hover-bg = "#EDF3FF"
 panel-bg = "#F3F0EA"
 
 [chrome.dark]
+text = "#E5E9F0"
 sidebar-bg = "#111827"
 page-bg = "#0F172A"
 accent = "#6F9AF4"

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import "../advanced/ignorance.file-viewers/viewers/code/highlight.js";
 
 const { highlight, EXTENSIONS } = globalThis.codeHighlight;
@@ -77,6 +78,39 @@ test("ini sections, keys and comments", () => {
   assert.deepEqual(spans("ini", src, "c-attr"), ["name"]);
 });
 
+test("configuration extensions open in the code viewer", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../advanced/ignorance.file-viewers/typora-extension.json", import.meta.url), "utf8"));
+  for (const ext of ["env", "conf", "dockerfile"]) {
+    const viewers = manifest.contributes.fileViewers.filter((viewer) => viewer.extensions.includes(ext));
+    assert.deepEqual(viewers.map(({ id, editable }) => [id, editable]), [["code", true]], ext);
+  }
+});
+
+test("dotenv highlights assignments without treating quoted hashes as comments", () => {
+  const src = 'export APP_NAME="demo # one" # sample\nAPP_PORT=8080\n# config';
+  assert.deepEqual(spans("env", src, "c-kw"), ["export"]);
+  assert.deepEqual(spans("env", src, "c-attr"), ["APP_NAME", "APP_PORT"]);
+  assert.deepEqual(spans("env", src, "c-str"), ['"demo # one"']);
+  assert.deepEqual(spans("env", src, "c-cm"), ["# sample", "# config"]);
+  assert.equal(plain(highlight("env", src)), src);
+});
+
+test("conf highlights common sections, assignments and comments", () => {
+  const src = '# sample\n[server]\nlisten.port = 8080';
+  assert.deepEqual(spans("conf", src, "c-tag"), ["[server]"]);
+  assert.deepEqual(spans("conf", src, "c-attr"), ["listen.port"]);
+  assert.deepEqual(spans("conf", src, "c-cm"), ["# sample"]);
+  assert.equal(plain(highlight("conf", src)), src);
+});
+
+test("dockerfile highlights instructions regardless of case and preserves arguments", () => {
+  const src = '# sample\nFrOm scratch\nRUN echo "FROM > &"';
+  assert.deepEqual(spans("dockerfile", src, "c-kw"), ["FrOm", "RUN"]);
+  assert.deepEqual(spans("dockerfile", src, "c-cm"), ["# sample"]);
+  assert.deepEqual(spans("dockerfile", src, "c-str"), ['"FROM > &"']);
+  assert.equal(plain(highlight("dockerfile", src)), src);
+});
+
 test("css colours properties, values, selectors and at-rules", () => {
   const src = ".card { color: #3b6fe8; margin: -2px; }\n@media (min-width: 600px) {}";
   assert.deepEqual(spans("css", src, "c-tag"), [".card"]);
@@ -95,4 +129,46 @@ test("html highlights style and script bodies with their own rules", () => {
 test("unterminated strings and comments do not hang or lose text", () => {
   const src = 'const a = "open\nconst b = `x${\n/* never closed';
   assert.equal(plain(highlight("js", src)), src);
+});
+
+test("tokenize preserves exact source text and escapes dangerous HTML in highlight output", () => {
+  const { tokenize } = globalThis.codeHighlight;
+  assert.equal(typeof tokenize, "function");
+  for (const [ext, src] of Object.entries(SAMPLES)) {
+    const tokens = tokenize(ext, src);
+    assert.equal(tokens.map((t) => t.text).join(""), src, ext);
+  }
+  const xss = '<img src="x" onerror="alert(1)"><script>evil()</script>';
+  const out = highlight("html", xss);
+  assert.doesNotMatch(out, /<img\b|<script\b|onerror=/i);
+  assert.equal(plain(out), xss);
+});
+
+test("supports extended languages: kotlin, swift, php, ruby, lua, graphql, proto, diff, log, vue, scss", () => {
+  const extra = {
+    kt: 'data class User(val id: Int) // note\nfun main() { println("hi") }',
+    swift: 'struct Box { let count: Int = 1 }\nfunc run() -> Bool { return true }',
+    php: '<?php\n$name = "hi";\nfunction greet($x) { return $x; }',
+    rb: 'class App\n  def run(mode = :fast)\n    puts "ok"\n  end\nend',
+    lua: '-- note\nlocal function add(a, b) return a + b end',
+    graphql: 'query GetUser { user(id: 1) { name } } # ok',
+    proto: 'syntax = "proto3";\nmessage Item { repeated string tags = 1; }',
+    diff: 'diff --git a/a.js b/a.js\n@@ -1,2 +1,2 @@\n-const a = 1;\n+const a = 2;',
+    log: '2026-11-30 00:10:00 ERROR failed to connect\n2026-11-30 00:10:01 INFO retrying',
+    vue: '<template><div class="a">hi</div></template><script>const x = 1;</script><style>.a { color: red; }</style>',
+    scss: '$primary: #356fd8;\n.card { color: $primary; }',
+  };
+  for (const [ext, src] of Object.entries(extra)) {
+    assert.ok(EXTENSIONS[ext], `${ext} should be registered in EXTENSIONS`);
+    assert.equal(plain(highlight(ext, src)), src, `${ext} must preserve exact text`);
+  }
+  assert.ok(spans("diff", extra.diff, "c-str").includes("+const a = 2;"));
+  assert.ok(spans("diff", extra.diff, "c-var").includes("-const a = 1;"));
+  assert.ok(spans("log", extra.log, "c-var").includes("ERROR"));
+  assert.ok(spans("log", extra.log, "c-fn").includes("INFO"));
+  assert.ok(spans("kt", extra.kt, "c-kw").includes("fun"));
+  assert.ok(spans("swift", extra.swift, "c-kw").includes("struct"));
+  assert.ok(spans("php", extra.php, "c-var").includes("$name"));
+  assert.ok(spans("graphql", extra.graphql, "c-kw").includes("query"));
+  assert.ok(spans("proto", extra.proto, "c-kw").includes("message"));
 });

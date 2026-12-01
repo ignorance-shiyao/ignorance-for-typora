@@ -82,3 +82,72 @@ test("uses the host list range even when copied Markdown loses all or some marke
     assert.equal(replacements.length, 0);
   }
 });
+
+test("outliner commands apply single-step document replacement and publish branch/depth previews", async () => {
+  const { registerOutlinerCommands } = await import("../advanced/ignorance.advanced/format/outliner-commands.js");
+  let source = "- [x] 星河\n  - 蓝色\n    - 深蓝\n- [ ] 云岭\n";
+  const commands = new Map();
+  const writes = [];
+  const notices = [];
+  const store = new Map();
+  const blocks = [
+    { id: "list", type: "list" },
+    { id: "i0", type: "list_item", parent: "list" },
+    { id: "p0", type: "paragraph", parent: "i0", text: "星河" },
+    { id: "i1", type: "list_item", parent: "i0" },
+    { id: "i2", type: "list_item", parent: "i1" },
+    { id: "p2", type: "paragraph", parent: "i2", text: "深蓝" },
+    { id: "i3", type: "list_item", parent: "list" },
+    { id: "p3", type: "paragraph", parent: "i3", text: "云岭" },
+  ];
+  registerOutlinerCommands({
+    commands: { register: (id, fn) => commands.set(id, fn) },
+    editor: {
+      getSelection: () => ({ anchor: { blockId: "p0", offset: 0 }, focus: { blockId: "p0", offset: 0 } }),
+      getMarkdown: () => source,
+      replaceDocument: (next) => { writes.push(next); source = next; },
+    },
+    document: { getBlocks: () => blocks },
+    storage: {
+      update: async (key, fn) => { store.set(key, fn(store.get(key))); },
+    },
+    ui: {
+      input: async () => "2",
+      toast: (m) => notices.push(m),
+    },
+  }, []);
+
+  await commands.get("outline-branch")();
+  assert.equal(store.get("outline-preview").list.markdown, "- [x] 星河\n  - 蓝色\n    - 深蓝");
+  assert.equal(store.get("outline-preview").list.mode, "branch");
+  const { targets } = store.get("outline-preview").list;
+  assert.deepEqual(targets.branch.map(({ blockId, depth }) => [blockId, depth]), [["p0", 0], ["p2", 2]]);
+  assert.deepEqual(targets.depth.map(({ blockId, depth }) => [blockId, depth]), [["p0", 0], ["p3", 0]]);
+  assert.equal(store.get("outline-preview").list.alternate, "- [x] 星河\n  - 蓝色\n- [ ] 云岭");
+  assert.equal(notices.at(-1), "在「列表大纲」侧栏查看");
+
+  await commands.get("outline-depth")();
+  assert.equal(store.get("outline-preview").list.markdown, "- [x] 星河\n  - 蓝色\n- [ ] 云岭");
+
+  assert.equal(store.get("outline-preview").list.mode, "depth");
+  assert.equal(store.get("outline-preview").list.alternate, "- [x] 星河\n  - 蓝色\n    - 深蓝");
+
+  await commands.get("outline-down")();
+  assert.equal(writes.length, 1);
+  assert.equal(source, "- [ ] 云岭\n- [x] 星河\n  - 蓝色\n    - 深蓝\n");
+});
+
+test("outline jump uses the live list item or refuses stale targets", async () => {
+  const { revealOutlineTarget } = await import("../advanced/ignorance.advanced/outline/navigation.js");
+  const target = { blockId: "p2", itemId: "i2", text: "深蓝", depth: 2 };
+  const paragraph = { id: "p2", type: "paragraph", parent: "i2", text: "深蓝" };
+  const item = { id: "i2", type: "list_item" };
+  const calls = [];
+  const reveal = async (range) => { calls.push(range); };
+  assert.equal(await revealOutlineTarget(target, new Map([["p2", paragraph], ["i2", item]]), reveal), true);
+  assert.deepEqual(calls, [{ blockId: "i2" }]);
+  for (const block of [undefined, { ...paragraph, text: "改写" }, { ...paragraph, parent: "i3" }]) {
+    assert.equal(await revealOutlineTarget(target, new Map([["p2", block], ["i2", item]]), reveal), false);
+  }
+  assert.equal(calls.length, 1);
+});

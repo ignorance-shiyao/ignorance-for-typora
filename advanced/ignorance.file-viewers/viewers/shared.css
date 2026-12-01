@@ -1,41 +1,195 @@
-/* 三个预览器共用：页头卡片、文件类型图标、按钮与分段控件 */
+/* 三个预览器共用：扁平单行工具条、微型类型图标、按钮、分段控件与细滚动条 */
 :root {
   color-scheme: light dark;
   --fg: var(--typora-foreground, #1f2937);
   --bg: var(--typora-background, #ffffff);
-  --line: var(--typora-border, color-mix(in srgb, var(--fg) 14%, var(--bg)));
+  --line: var(--typora-border, color-mix(in srgb, var(--fg) 11%, var(--bg)));
+  --line-subtle: color-mix(in srgb, var(--fg) 6.5%, var(--bg));
   --accent: var(--typora-accent, #356fd8);
-  --muted: color-mix(in srgb, var(--fg) 55%, var(--bg));
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --muted: color-mix(in srgb, var(--fg) 52%, var(--bg));
+  --surface: color-mix(in srgb, var(--fg) 3%, var(--bg));
+  --surface-strong: color-mix(in srgb, var(--fg) 5.5%, var(--bg));
+  --hover: color-mix(in srgb, var(--fg) 6%, transparent);
+  --radius: 6px;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 html, body { margin: 0; height: 100%; }
 [hidden] { display: none !important; }
-body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 13px/1.5 var(--typora-font, system-ui, sans-serif); }
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.55 var(--typora-font, -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
 
 header {
-  display: flex; align-items: center; gap: 12px; margin: 12px 14px 4px; padding: 12px 16px;
-  border: 1px solid var(--line); border-radius: 14px;
-  background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 80' preserveAspectRatio='none'%3E%3Cpath d='M0 80V52C60 20 120 64 190 40S320 0 400 24V80z' fill='%23356fd8' fill-opacity='.07'/%3E%3C/svg%3E") right bottom / 55% 100% no-repeat,
-    linear-gradient(100deg, color-mix(in srgb, var(--accent) 9%, var(--bg)), var(--bg) 70%);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-block-end: 1px solid var(--line);
+  background: color-mix(in srgb, var(--fg) 1.5%, var(--bg));
+  box-sizing: border-box;
 }
-.title { display: flex; flex-direction: column; min-width: 0; }
-#name { font-size: 15px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#info { color: var(--muted); font-size: 12px; }
-.spacer { flex: 1; }
+.title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* 文件名已在 Typora 宿主标题栏、标签页与查看器栏显示，工具条内不再重复占位 */
+#name { display: none; }
+#info, #render-mode {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.spacer { flex: 1; min-width: 4px; }
 
-.ficon { --c: var(--accent); flex: none; width: 40px; height: 40px; border-radius: 11px; background: color-mix(in srgb, var(--c) 14%, var(--bg)); position: relative; }
-.ficon::after { content: ""; position: absolute; inset: 9px; background: var(--c); -webkit-mask: var(--g) center / contain no-repeat; mask: var(--g) center / contain no-repeat; }
-.ficon[data-kind="data"] { --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1'/%3E%3Cpath d='M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1'/%3E%3C/svg%3E"); }
-.ficon[data-kind="code"] { --c: #7c5cff; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 18 6-6-6-6'/%3E%3Cpath d='m8 6-6 6 6 6'/%3E%3C/svg%3E"); }
+.ficon {
+  --c: var(--accent);
+  --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 18 6-6-6-6'/%3E%3Cpath d='m8 6-6 6 6 6'/%3E%3C/svg%3E");
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--c) 12%, var(--bg));
+  position: relative;
+}
+.ficon::after { content: ""; position: absolute; inset: 3.5px; background: var(--c); -webkit-mask: var(--g) center / contain no-repeat; mask: var(--g) center / contain no-repeat; }
+
+/* 结构化数据 */
+.ficon[data-kind="data"],
+.ficon[data-kind="json"] { --c: #d97706; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1'/%3E%3Cpath d='M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1'/%3E%3C/svg%3E"); }
+.ficon[data-kind="yaml"],
+.ficon[data-kind="yml"] { --c: #7c3aed; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18'/%3E%3Cpath d='M7 12h14'/%3E%3Cpath d='M11 18h10'/%3E%3C/svg%3E"); }
+.ficon[data-kind="toml"] { --c: #c2410c; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v18'/%3E%3Cpath d='M5 7h14'/%3E%3Cpath d='M8 17h8'/%3E%3C/svg%3E"); }
+.ficon[data-kind="xml"] { --c: #0e7490; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18 16 4-4-4-4'/%3E%3Cpath d='m6 8-4 4 4 4'/%3E%3Cpath d='m14.5 4-5 16'/%3E%3C/svg%3E"); }
+
+/* 网页与前端 */
+.ficon[data-kind="html"],
+.ficon[data-kind="htm"] { --c: #e34f26; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3 12h18'/%3E%3Cpath d='M12 3a14 14 0 0 1 0 18'/%3E%3Cpath d='M12 3a14 14 0 0 0 0 18'/%3E%3C/svg%3E"); }
+.ficon[data-kind="vue"] { --c: #41b883; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4l10 17L22 4'/%3E%3Cpath d='M7 4l5 8.5L17 4'/%3E%3C/svg%3E"); }
+.ficon[data-kind="svelte"] { --c: #ff3e00; }
+.ficon[data-kind="css"],
+.ficon[data-kind="scss"],
+.ficon[data-kind="less"] { --c: #2563eb; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='13.5' cy='6.5' r='.5' fill='black'/%3E%3Ccircle cx='17.5' cy='10.5' r='.5' fill='black'/%3E%3Ccircle cx='8.5' cy='7.5' r='.5' fill='black'/%3E%3Ccircle cx='6.5' cy='12.5' r='.5' fill='black'/%3E%3Cpath d='M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z'/%3E%3C/svg%3E"); }
+
+/* 编程语言品牌色与分类图形 */
+.ficon[data-kind="code"] { --c: #7c5cff; }
+.ficon[data-kind="js"],
+.ficon[data-kind="mjs"],
+.ficon[data-kind="cjs"],
+.ficon[data-kind="jsx"] { --c: #ca8a04; }
+.ficon[data-kind="ts"],
+.ficon[data-kind="tsx"] { --c: #3178c6; }
+.ficon[data-kind="py"] { --c: #3776ab; }
+.ficon[data-kind="java"] { --c: #ea580c; }
+.ficon[data-kind="kt"],
+.ficon[data-kind="kts"] { --c: #7f52ff; }
+.ficon[data-kind="swift"] { --c: #f05138; }
+.ficon[data-kind="go"] { --c: #00add8; }
+.ficon[data-kind="rs"] { --c: #b45309; }
+.ficon[data-kind="c"],
+.ficon[data-kind="cpp"],
+.ficon[data-kind="cc"],
+.ficon[data-kind="cxx"],
+.ficon[data-kind="h"],
+.ficon[data-kind="hpp"] { --c: #0284c7; }
+.ficon[data-kind="cs"] { --c: #6d28d9; }
+.ficon[data-kind="dart"] { --c: #0175c2; }
+.ficon[data-kind="php"] { --c: #6366f1; }
+.ficon[data-kind="rb"] { --c: #dc2626; }
+.ficon[data-kind="lua"] { --c: #1d4ed8; }
+
+/* 终端、数据库、协议、配置、容器、差异与日志 */
+.ficon[data-kind="sh"],
+.ficon[data-kind="bash"],
+.ficon[data-kind="zsh"],
+.ficon[data-kind="fish"],
+.ficon[data-kind="ps1"] { --c: #15803d; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'/%3E%3Cline x1='12' x2='20' y1='19' y2='19'/%3E%3C/svg%3E"); }
+.ficon[data-kind="sql"] { --c: #0891b2; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cellipse cx='12' cy='5' rx='9' ry='3'/%3E%3Cpath d='M3 5v14a9 3 0 0 0 18 0V5'/%3E%3Cpath d='M3 12a9 3 0 0 0 18 0'/%3E%3C/svg%3E"); }
+.ficon[data-kind="graphql"],
+.ficon[data-kind="gql"] { --c: #e10098; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='12 2 21 7 21 17 12 22 3 17 3 7 12 2'/%3E%3Cpolygon points='12 2 21 17 3 17 12 2'/%3E%3C/svg%3E"); }
+.ficon[data-kind="proto"] { --c: #0d9488; }
+.ficon[data-kind="ini"],
+.ficon[data-kind="env"],
+.ficon[data-kind="conf"],
+.ficon[data-kind="cfg"],
+.ficon[data-kind="properties"],
+.ficon[data-kind="editorconfig"] { --c: #475569; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='21' x2='14' y1='4' y2='4'/%3E%3Cline x1='10' x2='3' y1='4' y2='4'/%3E%3Cline x1='21' x2='12' y1='12' y2='12'/%3E%3Cline x1='8' x2='3' y1='12' y2='12'/%3E%3Cline x1='21' x2='16' y1='20' y2='20'/%3E%3Cline x1='12' x2='3' y1='20' y2='20'/%3E%3Cline x1='14' x2='14' y1='2' y2='6'/%3E%3Cline x1='8' x2='8' y1='10' y2='14'/%3E%3Cline x1='16' x2='16' y1='18' y2='22'/%3E%3C/svg%3E"); }
+.ficon[data-kind="dockerfile"] { --c: #2496ed; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z'/%3E%3Cpath d='m3.3 7 8.7 5 8.7-5'/%3E%3Cpath d='M12 22V12'/%3E%3C/svg%3E"); }
+.ficon[data-kind="mk"] { --c: #a16207; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'/%3E%3C/svg%3E"); }
+.ficon[data-kind="diff"],
+.ficon[data-kind="patch"] { --c: #9333ea; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v14'/%3E%3Cpath d='M5 10h14'/%3E%3Cpath d='M5 21h14'/%3E%3C/svg%3E"); }
+.ficon[data-kind="log"] { --c: #64748b; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 6h13'/%3E%3Cpath d='M8 12h13'/%3E%3Cpath d='M8 18h13'/%3E%3Cpath d='M3 6h.01'/%3E%3Cpath d='M3 12h.01'/%3E%3Cpath d='M3 18h.01'/%3E%3C/svg%3E"); }
+
+/* Office 与表格 */
 .ficon[data-kind="docx"] { --c: #2b6cdf; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.7.7l3.9 3.9A2.4 2.4 0 0 1 20 8.3V20a2 2 0 0 1-2 2z'/%3E%3Cpath d='M14 2v5a1 1 0 0 0 1 1h5'/%3E%3Cpath d='M10 9H8'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E"); }
 .ficon[data-kind="xlsx"] { --c: #1f9d62; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18'/%3E%3Cpath d='M3 15h18'/%3E%3Cpath d='M9 3v18'/%3E%3Cpath d='M15 3v18'/%3E%3C/svg%3E"); }
+.ficon[data-kind="csv"],
+.ficon[data-kind="tsv"] { --c: #0d9488; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18'/%3E%3Cpath d='M3 15h18'/%3E%3Cpath d='M9 3v18'/%3E%3Cpath d='M15 3v18'/%3E%3C/svg%3E"); }
 .ficon[data-kind="pptx"] { --c: #e8743b; --g: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3h20'/%3E%3Cpath d='M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3'/%3E%3Cpath d='m7 21 5-5 5 5'/%3E%3C/svg%3E"); }
 
-button { display: inline-flex; align-items: center; justify-content: center; font: inherit; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; cursor: pointer; }
-button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
-button:disabled { opacity: 0.4; cursor: default; }
-.seg { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); }
-.seg button { border-color: transparent; background: transparent; border-radius: 7px; white-space: nowrap; }
-.seg button[aria-pressed="true"] { background: var(--bg); color: var(--accent); border-color: var(--line); }
-.i { width: 16px; height: 16px; display: block; }
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  font: 12px/1 var(--typora-font, -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease, box-shadow 140ms ease;
+}
+button:hover:not(:disabled) { background: var(--hover); }
+button:active:not(:disabled) { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -1px; }
+button:disabled { opacity: 0.35; cursor: default; }
+button:has(> .i:only-child) { width: 26px; padding: 0; }
+
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 7px;
+  background: var(--surface-strong);
+}
+.seg button {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.seg button:has(> .i:only-child) { width: 26px; padding: 0; }
+.seg button:hover:not(:disabled):not([aria-pressed="true"]) { color: var(--fg); background: transparent; }
+.seg button[aria-pressed="true"] {
+  background: var(--bg);
+  color: var(--fg);
+  border-color: var(--line);
+  font-weight: 500;
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 6%, transparent);
+}
+.i { width: 14px; height: 14px; display: block; }
+
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg) 16%, transparent);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--fg) 28%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
+}

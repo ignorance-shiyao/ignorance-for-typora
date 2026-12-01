@@ -1,0 +1,490 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+
+const KG_DIR = path.resolve("advanced/ignorance.knowledge-graphs");
+const matchCode = fs.readFileSync(path.join(KG_DIR, "views/graph-match.js"), "utf8");
+const graphCode = fs.readFileSync(path.join(KG_DIR, "views/graph.js"), "utf8");
+const readmeText = fs.readFileSync(path.join(KG_DIR, "README.md"), "utf8");
+
+class FakeClassList {
+  constructor(owner) {
+    this.owner = owner;
+    this.set = new Set();
+  }
+  _syncFromAttr(value) {
+    this.set = new Set(String(value || "").split(/\s+/).filter(Boolean));
+  }
+  _syncToAttr() {
+    this.owner._attrs.set("class", [...this.set].join(" "));
+  }
+  add(...names) { names.forEach((n) => n && this.set.add(n)); this._syncToAttr(); }
+  remove(...names) { names.forEach((n) => this.set.delete(n)); this._syncToAttr(); }
+  toggle(name, force) {
+    const on = force === undefined ? !this.set.has(name) : Boolean(force);
+    if (on) this.set.add(name); else this.set.delete(name);
+    this._syncToAttr();
+    return on;
+  }
+  contains(name) { return this.set.has(name); }
+}
+
+class FakeElement {
+  constructor(tag, ns = null) {
+    this.tagName = tag.toLowerCase();
+    this.namespaceURI = ns;
+    this._attrs = new Map();
+    this._listeners = new Map();
+    this.childNodes = [];
+    this.parentNode = null;
+    this.style = {};
+    this.hidden = false;
+    this.disabled = false;
+    this.open = false;
+    this.value = "";
+    this.title = "";
+    this.type = "";
+    this.placeholder = "";
+    this._text = "";
+    this.classList = new FakeClassList(this);
+  }
+  get className() { return this._attrs.get("class") ?? ""; }
+  set className(v) { this._attrs.set("class", String(v)); this.classList._syncFromAttr(v); }
+  get textContent() {
+    if (this.childNodes.length === 0) return this._text;
+    return this.childNodes.map((c) => (typeof c === "string" ? c : c.textContent)).join("");
+  }
+  set textContent(v) {
+    this.childNodes = [];
+    this._text = String(v ?? "");
+  }
+  get firstChild() { return this.childNodes[0] ?? null; }
+  setAttribute(name, value) {
+    this._attrs.set(name, String(value));
+    if (name === "class") this.classList._syncFromAttr(value);
+  }
+  getAttribute(name) { return this._attrs.has(name) ? this._attrs.get(name) : null; }
+  hasAttribute(name) { return this._attrs.has(name); }
+  append(...items) {
+    for (const item of items) {
+      if (item === undefined || item === null) continue;
+      if (typeof item === "string") {
+        this.childNodes.push(item);
+      } else {
+        item.parentNode = this;
+        this.childNodes.push(item);
+      }
+    }
+  }
+  replaceChildren(...items) {
+    this.childNodes = [];
+    this._text = "";
+    this.append(...items);
+  }
+  addEventListener(type, fn) {
+    if (!this._listeners.has(type)) this._listeners.set(type, []);
+    this._listeners.get(type).push(fn);
+  }
+  removeEventListener(type, fn) {
+    const list = this._listeners.get(type);
+    if (!list) return;
+    const i = list.indexOf(fn);
+    if (i >= 0) list.splice(i, 1);
+  }
+  dispatchEvent(event) {
+    event.target = event.target ?? this;
+    event.preventDefault = event.preventDefault ?? (() => { event.defaultPrevented = true; });
+    event.stopPropagation = event.stopPropagation ?? (() => { event._stopped = true; });
+    let cursor = this;
+    while (cursor && !event._stopped) {
+      for (const fn of [...(cursor._listeners.get(event.type) ?? [])]) fn(event);
+      cursor = cursor.parentNode;
+    }
+    return !event.defaultPrevented;
+  }
+  click() { this.dispatchEvent({ type: "click" }); }
+  closest(selector) {
+    let cursor = this;
+    while (cursor && cursor instanceof FakeElement) {
+      if (matchesSimple(cursor, selector)) return cursor;
+      cursor = cursor.parentNode;
+    }
+    return null;
+  }
+  querySelectorAll(selector) {
+    const out = [];
+    const walk = (node) => {
+      for (const child of node.childNodes) {
+        if (!(child instanceof FakeElement)) continue;
+        if (matchesSimple(child, selector)) out.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 560 }; }
+  setPointerCapture() {}
+}
+
+function matchesSimple(el, selector) {
+  if (selector === "circle[data-id]") return el.tagName === "circle" && el.hasAttribute("data-id");
+  const parts = selector.split(" ").filter(Boolean);
+  if (parts.length > 1) {
+    const last = parts[parts.length - 1];
+    if (!matchesSimple(el, last)) return false;
+    let p = el.parentNode;
+    const rest = parts.slice(0, -1).join(" ");
+    while (p && p instanceof FakeElement) {
+      if (matchesSimple(p, rest)) return true;
+      p = p.parentNode;
+    }
+    return false;
+  }
+  const attrMatch = /^([a-z0-9_-]*)(?:\.([a-z0-9_.-]+))?(?:\[([^\]=]+)(?:="([^"]*)")?\])?$/i.exec(selector);
+  if (!attrMatch) return false;
+  const [, tag, classes, attrName, attrVal] = attrMatch;
+  if (tag && el.tagName !== tag.toLowerCase()) return false;
+  if (classes && !classes.split(".").every((c) => el.classList.contains(c))) return false;
+  if (attrName) {
+    if (!el.hasAttribute(attrName)) return false;
+    if (attrVal !== undefined && el.getAttribute(attrName) !== attrVal) return false;
+  }
+  return true;
+}
+
+function createGraphHarness({ storage = {}, toolbar = false, initialPrefs = {} } = {}) {
+  const store = new Map(Object.entries(storage));
+  const ls = new Map();
+  if (Object.keys(initialPrefs).length) ls.set("graph-view-prefs", JSON.stringify(initialPrefs));
+  const doc = new FakeElement("#document");
+  const output = new FakeElement("main");
+  output.setAttribute("id", "output");
+  doc.append(output);
+  doc.documentElement = doc;
+  doc.fullscreenElement = null;
+  doc.createElement = (tag) => new FakeElement(tag);
+  doc.createElementNS = (ns, tag) => new FakeElement(tag, ns);
+
+  let docHandler;
+  let fullsizeHandler;
+  const intervals = [];
+  const sdk = {
+    capabilities: { toolbar },
+    Toolbar: () => ({ ready: Promise.resolve() }),
+    Button: (cfg) => cfg,
+    storage: {
+      get: async (key) => store.get(key),
+      set: async (key, value) => { store.set(key, value); },
+    },
+    onDocument: (fn) => { docHandler = fn; },
+    onFullsize: (fn) => { fullsizeHandler = fn; },
+  };
+
+  const sandbox = {
+    document: doc,
+    output,
+    sdk,
+    localStorage: {
+      getItem: (k) => (ls.has(k) ? ls.get(k) : null),
+      setItem: (k, v) => { ls.set(k, String(v)); },
+    },
+    setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+    clearInterval: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    console,
+    Math, Date, Set, Map, JSON, Object, Array, Number, String, Boolean, Promise,
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.window = sandbox;
+
+  vm.createContext(sandbox);
+  vm.runInContext(matchCode, sandbox, { filename: "graph-match.js" });
+  vm.runInContext(graphCode, sandbox, { filename: "graph.js" });
+
+  return {
+    doc,
+    output,
+    store,
+    ls,
+    sandbox,
+    async openDocument(blockId) {
+      docHandler({ blocks: [{ id: blockId }] });
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+    },
+    async triggerFullsize(fullsize) {
+      fullsizeHandler({ fullsize });
+      await new Promise((r) => setTimeout(r, 0));
+    },
+    async pollRead() {
+      for (const fn of intervals) await fn();
+      await new Promise((r) => setTimeout(r, 0));
+    },
+  };
+}
+
+function makeSnapshot({ scope = "s1", current = "项目/n0.md", global, local1, info = {}, version = 1, globalId = "g1" }) {
+  const local = [local1 ?? global, local1 ?? global, local1 ?? global];
+  return {
+    "detail-contexts": {
+      "ctx-1": {
+        graph: {
+          current,
+          overflow: false,
+          scope,
+          version,
+          globalId,
+          local,
+          localInfo: info,
+          size: { width: 1000, height: 700 },
+          localSize: { width: 600, height: 420 },
+        },
+      },
+    },
+    "graph-workspaces": {
+      [scope]: {
+        id: globalId,
+        at: Date.now(),
+        bytes: 1000,
+        graph: global,
+        info,
+      },
+    },
+  };
+}
+
+test("60 vs 61 notes: at 61 notes with 20 linked and 41 orphans, hidden orphans must appear in the bottom-left dock capsule", async () => {
+  const buildSet = (total, linkedCount) => {
+    const nodes = Array.from({ length: total }, (_, i) => ({
+      id: `项目/n${i}.md`,
+      name: `n${i}`,
+      path: `项目/n${i}.md`,
+      group: "项目",
+      x: 100 + (i % 10) * 60,
+      y: 100 + Math.floor(i / 10) * 60,
+    }));
+    const edges = [];
+    for (let i = 1; i < linkedCount; i++) {
+      edges.push({ source: `项目/n${i - 1}.md`, target: `项目/n${i}.md`, kind: "link" });
+    }
+    const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+    return { graph: { nodes, edges }, info };
+  };
+
+  // 60 notes: all shown on canvas, dock hidden
+  const set60 = buildSet(60, 20);
+  const h60 = createGraphHarness({ storage: makeSnapshot({ global: set60.graph, info: set60.info }) });
+  await h60.openDocument("ctx-1");
+  const select60 = h60.output.querySelector(".scope-select");
+  select60.value = "global";
+  select60.dispatchEvent({ type: "change" });
+  assert.equal(h60.output.querySelectorAll("circle.graph-node").length, 60);
+  assert.equal(h60.output.querySelector(".graph-dock").hidden, true);
+
+  // 61 notes (20 linked + 41 orphans): canvas hides 41 orphans, dock MUST show them!
+  const set61 = buildSet(61, 20);
+  const h61 = createGraphHarness({ storage: makeSnapshot({ global: set61.graph, info: set61.info }) });
+  await h61.openDocument("ctx-1");
+  const select61 = h61.output.querySelector(".scope-select");
+  select61.value = "global";
+  select61.dispatchEvent({ type: "change" });
+  assert.equal(h61.output.querySelectorAll("circle.graph-node").length, 20);
+  const dock = h61.output.querySelector(".graph-dock");
+  assert.equal(dock.hidden, false, "61 篇笔记时收起的 41 篇孤立笔记必须显示在左下角孤立胶囊中");
+  assert.match(dock.textContent, /孤立 · 41/);
+  // Expanding the dock lists orphan buttons and selecting one updates detail
+  dock.querySelector(".dock-toggle").click();
+  const orphanButtons = dock.querySelectorAll(".dock-panel .pill-link");
+  assert.equal(orphanButtons.length, 41);
+  orphanButtons[0].click();
+  assert.equal(h61.output.querySelector(".graph-detail h2").textContent, orphanButtons[0].textContent);
+});
+
+test("61 all-orphan notes: current note stays on canvas and remaining 60 orphans are listed in the dock", async () => {
+  const nodes = Array.from({ length: 61 }, (_, i) => ({
+    id: `孤立/o${i}.md`,
+    name: `o${i}`,
+    path: `孤立/o${i}.md`,
+    group: "孤立",
+    x: 100 + (i % 10) * 60,
+    y: 100 + Math.floor(i / 10) * 60,
+  }));
+  const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({
+    storage: makeSnapshot({ current: "孤立/o0.md", global: { nodes, edges: [] }, info }),
+  });
+  await h.openDocument("ctx-1");
+  const mode = h.output.querySelector(".scope-select");
+  mode.value = "global";
+  mode.dispatchEvent({ type: "change" });
+  assert.equal(h.output.querySelectorAll("circle.graph-node").length, 1);
+  const dock = h.output.querySelector(".graph-dock");
+  assert.equal(dock.hidden, false, "全孤立 61 篇时不能让其余 60 篇孤立笔记消失");
+  assert.match(dock.textContent, /孤立 · 60/);
+});
+
+test("ellipse hull encloses every member node even on diagonal extremes", async () => {
+  const nodes = [
+    { id: "项目/a.md", name: "a", path: "项目/a.md", group: "项目", x: 100, y: 80 },
+    { id: "项目/b.md", name: "b", path: "项目/b.md", group: "项目", x: 520, y: 360 },
+  ];
+  const edges = [{ source: "项目/a.md", target: "项目/b.md", kind: "link" }];
+  const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({ storage: makeSnapshot({ current: "项目/a.md", global: { nodes, edges }, info }) });
+  await h.openDocument("ctx-1");
+  const ellipse = h.output.querySelector("ellipse.graph-hull-box");
+  assert.ok(ellipse, "应绘制分组椭圆外框");
+  const cx = Number(ellipse.getAttribute("cx"));
+  const cy = Number(ellipse.getAttribute("cy"));
+  const rx = Number(ellipse.getAttribute("rx"));
+  const ry = Number(ellipse.getAttribute("ry"));
+  for (const node of nodes) {
+    const norm = ((node.x - cx) / rx) ** 2 + ((node.y - cy) / ry) ** 2;
+    assert.ok(norm < 1, `节点 (${node.x}, ${node.y}) 必须在椭圆内，当前归一化距离平方为 ${norm.toFixed(3)}`);
+  }
+});
+
+test("folder filter clears automatically when switching to a local scope that lacks that folder", async () => {
+  const global = {
+    nodes: [
+      { id: "项目/a.md", name: "a", path: "项目/a.md", group: "项目", x: 200, y: 200 },
+      { id: "项目/b.md", name: "b", path: "项目/b.md", group: "项目", x: 300, y: 200 },
+      { id: "资料/c.md", name: "c", path: "资料/c.md", group: "资料", x: 500, y: 200 },
+    ],
+    edges: [{ source: "项目/a.md", target: "项目/b.md", kind: "link" }],
+  };
+  const local1 = {
+    nodes: global.nodes.slice(0, 2),
+    edges: global.edges,
+  };
+  const info = Object.fromEntries(global.nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({
+    initialPrefs: { layout: "side", grouped: true },
+    storage: makeSnapshot({ current: "项目/a.md", global, local1, info }),
+  });
+  await h.openDocument("ctx-1");
+  const mode = h.output.querySelector(".scope-select");
+  mode.value = "global";
+  mode.dispatchEvent({ type: "change" });
+  const shareParts = h.output.querySelectorAll(".share-part");
+  const docsPart = shareParts.find((b) => b.title.startsWith("资料"));
+  assert.ok(docsPart);
+  docsPart.click();
+  assert.equal(h.output.querySelectorAll("circle.graph-node").length, 1);
+
+  // Switch back to local-1 where folder "资料" does not exist
+  const mode2 = h.output.querySelector(".scope-select");
+  mode2.value = "local-1";
+  mode2.dispatchEvent({ type: "change" });
+  assert.equal(h.output.querySelectorAll("circle.graph-node").length, 2, "切回不含已选目录的局部图时应自动清除目录过滤，避免画布变空死锁");
+});
+
+test("toggling grouped boundary persists preference and fullscreen+toolbar Esc clears node selection", async () => {
+  const nodes = [
+    { id: "项目/a.md", name: "a", path: "项目/a.md", group: "项目", x: 200, y: 200 },
+    { id: "项目/b.md", name: "b", path: "项目/b.md", group: "项目", x: 360, y: 200 },
+  ];
+  const edges = [{ source: "项目/a.md", target: "项目/b.md", kind: "link" }];
+  const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({ toolbar: true, storage: makeSnapshot({ current: "项目/a.md", global: { nodes, edges }, info }) });
+  await h.openDocument("ctx-1");
+
+  // Toggle grouped button
+  const groupBtn = h.output.querySelector('button[aria-label="分组边界"]');
+  assert.ok(groupBtn);
+  groupBtn.click();
+  const saved = JSON.parse(h.ls.get("graph-view-prefs") ?? "{}");
+  assert.equal(saved.grouped, false, "切换分组边界后应持久化到 graph-view-prefs");
+
+  // Enter host fullsize, select node b via arrow right, then press Esc to clear selection
+  await h.triggerFullsize(true);
+  const canvas = h.output.querySelector("svg.graph-canvas");
+  canvas.dispatchEvent({ type: "keydown", key: "ArrowRight" });
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "b");
+  canvas.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "a", "宿主全屏模式下按 Esc 应能取消节点选中并回到当前笔记");
+});
+
+test("small and tightly spaced degree-0 nodes hit reliably by nearest pointer proximity without occluding neighbours", async () => {
+  const nodes = [
+    { id: "项目/solo.md", name: "solo", path: "项目/solo.md", group: "项目", x: 200, y: 200 },
+    { id: "项目/left.md", name: "left", path: "项目/left.md", group: "项目", x: 300, y: 200 },
+    { id: "项目/right.md", name: "right", path: "项目/right.md", group: "项目", x: 314, y: 200 },
+  ];
+  const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({ storage: makeSnapshot({ current: "项目/solo.md", global: { nodes, edges: [] }, info }) });
+  await h.openDocument("ctx-1");
+  const canvas = h.output.querySelector("svg.graph-canvas");
+  const [vx, vy, vw, vh] = canvas.getAttribute("viewBox").split(" ").map(Number);
+  const box = canvas.getBoundingClientRect();
+  const toScreen = (x, y) => ({
+    clientX: box.left + ((x - vx) / vw) * box.width,
+    clientY: box.top + ((y - vy) / vh) * box.height,
+  });
+
+  // Slightly off-center click (6px away from node left) still hits left without being stolen by right
+  const nearLeft = toScreen(300, 200);
+  canvas.dispatchEvent({ type: "pointerdown", clientX: nearLeft.clientX - 6, clientY: nearLeft.clientY });
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "left");
+
+  // Direct center click on right hits right cleanly
+  const onRight = toScreen(314, 200);
+  canvas.dispatchEvent({ type: "pointerdown", clientX: onRight.clientX, clientY: onRight.clientY });
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "right");
+
+  // Clicking right again toggles selection off back to current note
+  canvas.dispatchEvent({ type: "pointerdown", clientX: onRight.clientX, clientY: onRight.clientY });
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "solo");
+});
+
+test("workspace switch resets folder filter and dock state; browser fullscreen Esc clears selection before exiting", async () => {
+  const makeNodes = (prefix) => ({
+    nodes: [
+      { id: `${prefix}/a.md`, name: "a", path: `${prefix}/a.md`, group: prefix, x: 200, y: 200 },
+      { id: `${prefix}/b.md`, name: "b", path: `${prefix}/b.md`, group: prefix, x: 360, y: 200 },
+    ],
+    edges: [{ source: `${prefix}/a.md`, target: `${prefix}/b.md`, kind: "link" }],
+  });
+  const g1 = makeNodes("旧库");
+  const g2 = makeNodes("新库");
+  const info1 = Object.fromEntries(g1.nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const info2 = Object.fromEntries(g2.nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const storage = makeSnapshot({ scope: "s1", current: "旧库/a.md", global: g1, info: info1, globalId: "gid1" });
+  const h = createGraphHarness({ toolbar: false, initialPrefs: { layout: "side", grouped: true }, storage });
+  await h.openDocument("ctx-1");
+
+  // Browser fullscreen (no host toolbar): select node b, first Esc clears selection, second Esc exits fullscreen
+  const fullBtn = h.output.querySelector('button[aria-label="全屏显示"]');
+  fullBtn.click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(h.output.classList.contains("graph-full"), true);
+  let canvas = h.output.querySelector("svg.graph-canvas");
+  canvas.dispatchEvent({ type: "keydown", key: "ArrowRight" });
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "b");
+  canvas.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "a", "第一次按 Esc 应取消节点选择");
+  assert.equal(h.output.classList.contains("graph-full"), true, "取消选择时不应同时退出全屏");
+  canvas = h.output.querySelector("svg.graph-canvas");
+  canvas.dispatchEvent({ type: "keydown", key: "Escape" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(h.output.classList.contains("graph-full"), false, "无选中节点时再次按 Esc 应退出全屏");
+
+  // Switch workspace scope: folder filter from s1 must not hide nodes in s2
+  const s2 = makeSnapshot({ scope: "s2", current: "新库/a.md", global: g2, info: info2, globalId: "gid2" });
+  h.store.set("detail-contexts", s2["detail-contexts"]);
+  h.store.set("graph-workspaces", s2["graph-workspaces"]);
+  await h.pollRead();
+  assert.equal(h.output.querySelectorAll("circle.graph-node").length, 2);
+});
+
+test("README clearly distinguishes local graph computation from optional model suggestions", () => {
+  const firstParagraph = readmeText.split("\n\n")[1] ?? "";
+  assert.ok(!/no network access/i.test(firstParagraph), "README 开头不应笼统写 no network access，需与后文可选模型整理区分");
+  assert.match(readmeText, /可选|optional/i);
+});

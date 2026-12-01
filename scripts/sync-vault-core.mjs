@@ -1,7 +1,7 @@
 import { cp, rm, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-export const ids = ["property-query", "task-rollup", "value-track", "backlinks", "flashcards", "vault-search"];
+export const ids = ["workspace"];
 export const source = new URL("../packages/vault-core/", import.meta.url);
 
 export async function destinations() {

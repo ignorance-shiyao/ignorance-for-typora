@@ -4,7 +4,7 @@ import { lintMarkdown } from "../advanced/ignorance.advanced/format/lint.js";
 
 test("formats headings, lists, prose and whitespace in one idempotent pass", () => {
   const input = "#标题\n正文Typora, 版本2!\n\n\n####跳级\n* 项目\n+ _次项_\n#第二标题\n9. 甲\n4. 乙  \n\n";
-  const expected = "# 标题\n\n正文 Typora，版本 2！\n\n## 跳级\n\n- 项目\n- *次项*\n\n## 第二标题\n\n1. 甲\n2. 乙  \n";
+  const expected = "# 标题\n\n正文 Typora，版本 2！\n\n#### 跳级\n\n- 项目\n- *次项*\n\n# 第二标题\n\n1. 甲\n2. 乙  \n";
   assert.equal(lintMarkdown(input), expected);
   assert.equal(lintMarkdown(expected), expected);
 });
@@ -119,4 +119,63 @@ test("preserves balanced Markdown link destinations with nested parentheses", ()
   assert.equal(lintMarkdown(expected), expected);
   const image = "![标记](./版本\\(存档\\)(初稿(2)).png) 中文ABC";
   assert.equal(lintMarkdown(image), "![标记](./版本\\(存档\\)(初稿(2)).png) 中文 ABC\n");
+});
+
+test("advanced manifest and worker register all four merged feature sets without duplicates", async (t) => {
+  const { readFile } = await import("node:fs/promises");
+  const { activate } = await import("../advanced/ignorance.advanced/main.js");
+  const manifest = JSON.parse(await readFile(new URL("../advanced/ignorance.advanced/typora-extension.json", import.meta.url), "utf8"));
+
+  const commandIds = manifest.contributes.commands.map((c) => c.id);
+  assert.equal(new Set(commandIds).size, commandIds.length, "command ids must be unique");
+  assert.equal(commandIds.length, 17);
+
+  for (const kb of manifest.contributes.keyBindings) {
+    assert.ok(commandIds.includes(kb.command), `keyBinding command missing: ${kb.command}`);
+  }
+  for (const group of Object.values(manifest.contributes.menus)) {
+    for (const entry of group) {
+      assert.ok(commandIds.includes(entry.command), `menu command missing: ${entry.command}`);
+    }
+  }
+  for (const event of manifest.activationEvents) {
+    if (event.startsWith("onCommand:")) {
+      const id = event.slice("onCommand:".length);
+      assert.ok(commandIds.includes(id), `activationEvent command missing: ${id}`);
+    }
+  }
+
+  const registeredCommands = new Map();
+  const registeredFormatters = new Map();
+  const savedTypora = globalThis.typora;
+  t.after(() => { globalThis.typora = savedTypora; });
+  globalThis.typora = {
+    settings: { get: () => ({}) },
+    commands: {
+      register(id, fn) {
+        assert.ok(!registeredCommands.has(id), `duplicate command registration: ${id}`);
+        registeredCommands.set(id, fn);
+        return { dispose() { registeredCommands.delete(id); } };
+      },
+    },
+    formatters: {
+      register(id, fn, meta) {
+        assert.ok(!registeredFormatters.has(id), `duplicate formatter registration: ${id}`);
+        registeredFormatters.set(id, { fn, meta });
+        return { dispose() { registeredFormatters.delete(id); } };
+      },
+    },
+  };
+  const subscriptions = [];
+  await activate({ subscriptions });
+  assert.deepEqual([...registeredCommands.keys()].sort(), [...commandIds].sort());
+  assert.deepEqual([...registeredFormatters.keys()].sort(), ["cjk-spacing", "markdown-lint"]);
+  subscriptions.forEach((s) => s.dispose());
+  assert.equal(registeredCommands.size, 0);
+  assert.equal(registeredFormatters.size, 0);
+});
+
+test("routine formatting keeps the heading levels of joined documents", () => {
+  const input = "#第一篇\n####细节\n#第二篇\n";
+  assert.equal(lintMarkdown(input), "# 第一篇\n\n#### 细节\n\n# 第二篇\n");
 });

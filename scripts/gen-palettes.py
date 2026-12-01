@@ -75,6 +75,8 @@ for pid, label, accent, lp, dp, li, di in PRESETS:
         ink = li if m == "light" else di
         acc = mode[m]["accent"]
         out.append(f'[variants.palette.choices.{pid}.chrome.{m}]')
+        if m == "dark":
+            out.append(f'text = "{ink}"')
         side = mix(bgc, ink, 0.035 if m == "light" else 0.05)
         out += [f'sidebar-bg = "{side}"', f'page-bg = "{bgc}"', f'accent = "{acc}"',
                 f'tree-selected-bg = "{mix(bgc, acc, 0.14)}"', f'tree-selected-fg = "{ink}"',

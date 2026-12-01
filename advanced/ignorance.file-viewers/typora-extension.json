@@ -22,6 +22,8 @@
   "tags": [
     "File Viewer"
   ],
+  "main": "main.js",
+  "permissions": { "workspace": "read", "process": ["stat"] },
   "contributes": {
     "fileViewers": [
       {
@@ -43,7 +45,11 @@
         "extensions": [
           "html",
           "htm",
+          "vue",
+          "svelte",
           "css",
+          "scss",
+          "less",
           "js",
           "mjs",
           "cjs",
@@ -52,26 +58,54 @@
           "jsx",
           "py",
           "java",
+          "kt",
+          "kts",
+          "swift",
+          "cs",
+          "dart",
           "go",
           "rs",
           "c",
           "cpp",
+          "cc",
+          "cxx",
           "h",
+          "hpp",
+          "php",
+          "rb",
+          "lua",
           "sh",
+          "bash",
           "zsh",
+          "fish",
+          "ps1",
           "sql",
-          "ini"
+          "graphql",
+          "gql",
+          "proto",
+          "ini",
+          "env",
+          "conf",
+          "cfg",
+          "properties",
+          "editorconfig",
+          "dockerfile",
+          "mk",
+          "diff",
+          "patch",
+          "log"
         ],
-        "entry": "viewers/code/index.html",
         "editable": true
       },
       {
         "id": "office",
-        "title": "Office 文档",
+        "title": "Office 与表格文档",
         "extensions": [
           "docx",
           "xlsx",
-          "pptx"
+          "pptx",
+          "csv",
+          "tsv"
         ],
         "entry": "viewers/office/index.html",
         "editable": false

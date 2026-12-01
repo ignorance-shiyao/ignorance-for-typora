@@ -15,23 +15,14 @@ cp "$ROOT/theme/store/typora-extension.json" "$ROOT/theme/store/README.md" "$T/"
 cp "$ROOT/LICENSE" "$T/LICENSE"
 cp "$ROOT/theme/ignorance/theme.toml" "$ROOT/theme/ignorance/theme.css" "$T/themes/ignorance/"
 for img in cover.webp screenshot.webp; do [[ -f "$ROOT/theme/store/$img" ]] && cp "$ROOT/theme/store/$img" "$T/$img"; done
-for ext in ignorance.file-viewers ignorance.advanced; do
+for ext in ignorance.file-viewers ignorance.advanced ignorance.workspace; do
   cp -R "$ROOT/advanced/$ext" "$OUT/extensions/$ext"
 done
-cp -R "$ROOT/advanced/ignorance.property-query" "$OUT/extensions/ignorance.property-query"
-cp -R "$ROOT/advanced/ignorance.task-rollup" "$OUT/extensions/ignorance.task-rollup"
-cp -R "$ROOT/advanced/ignorance.value-track" "$OUT/extensions/ignorance.value-track"
-cp -R "$ROOT/advanced/ignorance.backlinks" "$OUT/extensions/ignorance.backlinks"
-cp -R "$ROOT/advanced/ignorance.flashcards" "$OUT/extensions/ignorance.flashcards"
-cp -R "$ROOT/advanced/ignorance.vault-search" "$OUT/extensions/ignorance.vault-search"
-cp -R "$ROOT/advanced/ignorance.md-lint" "$OUT/extensions/ignorance.md-lint"
-cp -R "$ROOT/advanced/ignorance.table-tools" "$OUT/extensions/ignorance.table-tools"
-cp -R "$ROOT/advanced/ignorance.outliner" "$OUT/extensions/ignorance.outliner"
-cp -R "$ROOT/advanced/ignorance.natural-date" "$OUT/extensions/ignorance.natural-date"
 GRAPHS="$ROOT/advanced/ignorance.knowledge-graphs"
 if [[ -f "$GRAPHS/typora-extension.json" ]]; then
   mkdir -p "$OUT/extensions/ignorance.knowledge-graphs"
   for entry in "$GRAPHS"/*; do cp -R "$entry" "$OUT/extensions/ignorance.knowledge-graphs/"; done
 fi
+find "$OUT" -name .DS_Store -type f -delete
 echo "assembled $OUT"
 find "$OUT" -type f | sed "s#$OUT/##" | sort | head -60

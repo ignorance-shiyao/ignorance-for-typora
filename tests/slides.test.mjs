@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { splitSlides, parseInline, plainText, safeUrl, headingText, slideKey, footnoteDefinitions } from "../advanced/ignorance.advanced/slides/core.js";
+import { splitSlides, parseInline, plainText, safeUrl, headingText, slideKey, footnoteDefinitions, slideContentFit } from "../advanced/ignorance.advanced/slides/core.js";
 
 const doc = "root";
 const b = (id, type, text, attrs = {}, parent = doc, depth = 0) => ({ id, type, text, attrs, depth, parent });
@@ -156,4 +156,12 @@ test("listTag: Typora marks ordered lists with listType 'ol'", async () => {
   assert.equal(listTag({ listType: "ul" }), "ul");
   assert.equal(listTag({ listType: "task" }), "ul");
   assert.equal(listTag(undefined), "ul");
+});
+
+test("fits normal slides and scrolls at full size below the readable scale", () => {
+  assert.deepEqual(slideContentFit(0, 592), { scale: 1, scroll: false });
+  assert.deepEqual(slideContentFit(592, 592), { scale: 1, scroll: false });
+  assert.deepEqual(slideContentFit(800, 592), { scale: 0.74, scroll: false });
+  assert.deepEqual(slideContentFit(200, 90), { scale: 0.45, scroll: false });
+  assert.deepEqual(slideContentFit(201, 90), { scale: 1, scroll: true });
 });

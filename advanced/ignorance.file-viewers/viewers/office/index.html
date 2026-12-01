@@ -10,15 +10,17 @@
     <script type="module" src="viewer.js"></script>
   </head>
   <body>
-    <header>
+    <header id="bar" hidden>
       <span class="ficon" id="icon" data-kind="docx" aria-hidden="true"></span>
       <div class="title"><span id="name"></span><span id="info"></span></div>
+      <input id="office-search" type="search" hidden aria-label="搜索表格内容" placeholder="搜索表格..." />
       <span class="spacer"></span>
+      <button id="m-wrap" type="button" aria-pressed="false" hidden aria-label="单元格自动换行" title="单元格自动换行"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" x2="21" y1="6" y2="6"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><line x1="3" x2="10" y1="18" y2="18"/></svg></button>
       <div class="seg" id="tabs" role="group" hidden></div>
     </header>
     <main>
       <iframe id="doc" sandbox="" hidden></iframe>
-      <div id="sheet" hidden></div>
+      <div id="sheet-limit" role="status" hidden></div><div id="sheet" hidden></div>
       <div id="slides" hidden></div>
       <div id="err" hidden></div>
     </main>

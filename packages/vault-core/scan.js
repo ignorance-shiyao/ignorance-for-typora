@@ -43,10 +43,11 @@ export async function contentHash(text, cryptoProvider = globalThis.crypto) {
 export async function scanNotes(workspace, root, previous, options = {}) {
   const { fields, exclude = [], hash = contentHash, onProgress = () => {} } = options;
   const listed = await workspace.listFiles(root);
-  const notes = listed.slice(0, MAX_FILES).flatMap((file) => {
+  const matched = listed.flatMap((file) => {
     const path = relativePath(root, file);
     return path && NOTE_EXTENSION.test(path) && !excludedPath(path, exclude) ? [{ file, path }] : [];
   });
+  const notes = matched.slice(0, MAX_FILES);
   const fieldKey = fields ? [...new Set(fields)].sort().join(",") : undefined;
   const cached = new Map((previous?.fieldKey === fieldKey ? previous?.entries ?? [] : []).map((entry) => [entry.note.path, entry]));
   const entries = [];

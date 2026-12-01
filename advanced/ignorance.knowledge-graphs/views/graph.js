@@ -43,6 +43,7 @@ let globalGraph;
 let loadedGlobalId;
 let graphRequest = 0;
 let frame;
+let rendered = { nodes: [], radius: new Map() };
 const aiResults = new Map();
 const aiPending = new Set();
 
@@ -143,9 +144,12 @@ function drawHulls(graph, groups, unit) {
     const ys = nodes.map((node) => node.y);
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
     const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-    // An ellipse through the corners of the bounding box would cover a lot of empty space, so 1.2 of the half extent plus padding.
-    const rx = ((Math.max(...xs) - Math.min(...xs)) / 2) * 1.2 + pad;
-    const ry = ((Math.max(...ys) - Math.min(...ys)) / 2) * 1.2 + pad;
+    const hx = Math.max((Math.max(...xs) - Math.min(...xs)) / 2, 1);
+    const hy = Math.max((Math.max(...ys) - Math.min(...ys)) / 2, 1);
+    // Scale the bounding ellipse just enough to enclose every member node before adding padding.
+    const spread = Math.max(1, ...nodes.map((node) => Math.hypot((node.x - cx) / hx, (node.y - cy) / hy)));
+    const rx = hx * spread + pad;
+    const ry = hy * spread + pad;
     const index = groups.get(name) ?? 0;
     const box = make("g", { class: `graph-hull g${index}` });
     box.append(make("ellipse", { class: "graph-hull-box", cx, cy, rx, ry, "stroke-width": unit, "stroke-dasharray": `${4 * unit} ${4 * unit}` }));
@@ -224,6 +228,10 @@ function fitView(size) {
 
 function draw() {
   const { graph: full, size } = shown();
+  if (state.group !== undefined && !full.nodes.some((node) => !node.broken && node.group === state.group)) {
+    state.group = undefined;
+    sideSignature = "";
+  }
   const graph = filtered(full);
   const terms = globalThis.graphMatch.parseQuery(state.query);
   const near = adjacency(graph.edges);
@@ -308,6 +316,7 @@ function draw() {
   svg.append(nodeLayer);
   if (state.grouped && dense) drawRegions(graph, groups, unit);
   svg.append(labelLayer);
+  rendered = { nodes: graph.nodes, radius };
   drawCounts(graph, full);
   drawDock(full, groups);
   drawLegend(graph, groups);
@@ -338,7 +347,7 @@ function sideGraph(full) {
 
 function orphanNotes(full) {
   const linked = linkedIds(full);
-  return full.nodes.filter((node) => !node.broken && !linked.has(node.id) && (state.group === undefined || node.group === state.group));
+  return full.nodes.filter((node) => !node.broken && !linked.has(node.id) && node.path !== data.current && (state.group === undefined || node.group === state.group));
 }
 
 function drawCounts(graph, full) {
@@ -355,7 +364,7 @@ function drawCounts(graph, full) {
 
 function drawDock(full, groups) {
   if (!dockBox) return;
-  const list = isDense(filtered(full)) && state.orphans ? orphanNotes(full) : [];
+  const list = isDense(full) && state.orphans ? orphanNotes(full) : [];
   dockBox.hidden = list.length === 0;
   dockBox.replaceChildren();
   if (!list.length) return;
@@ -754,6 +763,7 @@ function build() {
   layoutButton.setAttribute("aria-label", `${layoutName}，点击切换`);
   layoutButton.addEventListener("click", () => {
     state.layout = state.layout === "side" ? "stack" : "side";
+    if (state.layout === "stack" && !state.full) state.group = undefined;
     savePrefs();
     state.view = undefined;
     build();
@@ -793,7 +803,7 @@ function build() {
     button.addEventListener("click", () => {
       state[key] = !state[key];
       button.setAttribute("aria-pressed", String(state[key]));
-      if (key === "grouped") sideSignature = "";
+      if (key === "grouped") { savePrefs(); sideSignature = ""; }
       draw();
     });
     toggles.append(button);
@@ -940,7 +950,8 @@ const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], Arrow
 
 function bindKeys() {
   svg.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && state.selected && !state.full) {
+    if (event.key === "Escape" && state.selected) {
+      event.stopPropagation();
       state.selected = undefined;
       renderDetail();
       draw();
@@ -963,6 +974,26 @@ function bindPointer() {
     const view = state.view;
     return { x: view.x + ((event.clientX - box.left) / box.width) * view.width, y: view.y + ((event.clientY - box.top) / box.height) * view.height };
   };
+  const hitNode = (event) => {
+    const direct = event.target.closest?.("circle[data-id]")?.getAttribute("data-id");
+    if (direct) return direct;
+    if (!rendered.nodes.length || !state.view || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return undefined;
+    const box = svg.getBoundingClientRect();
+    if (!box.width || !box.height) return undefined;
+    const point = toView(event);
+    const unit = state.view.width / box.width;
+    let best;
+    let bestDist = Infinity;
+    for (const node of rendered.nodes) {
+      const limit = Math.max(rendered.radius.get(node.id) ?? 0, 10 * unit);
+      const dist = Math.hypot(node.x - point.x, node.y - point.y);
+      if (dist <= limit && dist < bestDist) {
+        best = node.id;
+        bestDist = dist;
+      }
+    }
+    return best;
+  };
   svg.addEventListener("wheel", (event) => {
     event.preventDefault();
     const view = state.view;
@@ -975,9 +1006,8 @@ function bindPointer() {
     setViewBox();
   }, { passive: false });
   svg.addEventListener("pointerdown", (event) => {
-    const target = event.target.closest?.("circle[data-id]");
-    if (target) {
-      const id = target.getAttribute("data-id");
+    const id = hitNode(event);
+    if (id) {
       state.selected = state.selected === id ? undefined : id;
       renderDetail();
       draw();
@@ -995,7 +1025,7 @@ function bindPointer() {
       return;
     }
     if (shown().graph.nodes.length > HOVER_LIMIT) return;
-    const id = event.target.closest?.("circle[data-id]")?.getAttribute("data-id");
+    const id = hitNode(event);
     if (id !== state.hover) {
       state.hover = id;
       scheduleDraw();
@@ -1042,8 +1072,13 @@ async function readGraph() {
   }
 
   if (!model.globalId || globalGraph) shownSnapshot = signature;
-  const changed = !data || data.scope !== model.scope || data.current !== model.current;
+  const scopeChanged = !data || data.scope !== model.scope;
+  const changed = scopeChanged || data.current !== model.current;
   data = model;
+  if (scopeChanged) {
+    state.group = undefined;
+    state.dock = false;
+  }
   if (changed) {
     state.selected = undefined;
     state.view = undefined;

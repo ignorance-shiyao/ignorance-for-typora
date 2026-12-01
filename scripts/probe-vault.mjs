@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { parseVaultNote } from "../packages/vault-core/parse.js";
 import { excludedPath, relativePath } from "../packages/vault-core/scan.js";
-import { parseQuery, runQuery } from "../advanced/ignorance.property-query/index/query.js";
-import { parseTaskQuery, runTasks, weekTasks } from "../advanced/ignorance.task-rollup/index/tasks.js";
-import { parseTrack, runTrack } from "../advanced/ignorance.value-track/index/track.js";
-import { createSearchIndex, parseSearch, searchNotes } from "../advanced/ignorance.vault-search/index/search.js";
-import { createRelations, noteRelations } from "../advanced/ignorance.backlinks/index/relations.js";
-import { buildCards, noteCards, recordRating, reviewQueue, scheduleCard } from "../advanced/ignorance.flashcards/index/review.js";
+import { parseQuery, runQuery } from "../advanced/ignorance.workspace/index/query.js";
+import { parseTaskQuery, runTasks, weekTasks } from "../advanced/ignorance.workspace/index/tasks.js";
+import { parseTrack, runTrack } from "../advanced/ignorance.workspace/index/track.js";
+import { createSearchIndex, parseSearch, searchNotes } from "../advanced/ignorance.workspace/index/search.js";
+import { createRelations, noteRelations } from "../advanced/ignorance.workspace/index/relations.js";
+import { buildCards, noteCards, recordRating, reviewQueue, scheduleCard } from "../advanced/ignorance.workspace/index/review.js";
 
 const today = "2026-11-22";
 const notes = [

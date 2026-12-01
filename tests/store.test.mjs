@@ -14,7 +14,7 @@ const SEMVER = /^\d+\.\d+\.\d+([-+].*)?$/;
 const TAGS = ["Language Pack", "Markdown Extension", "Diagram", "Math", "Theme", "Writing", "Template", "AI", "Media", "Image Uploader", "Export", "Publish", "Data Sync", "Productivity", "File Viewer", "Detail View", "Developer"];
 
 // Extensions assembled by the store build.
-const STORE_READY = ["ignorance.file-viewers", "ignorance.advanced", "ignorance.property-query", "ignorance.task-rollup", "ignorance.value-track", "ignorance.backlinks", "ignorance.flashcards", "ignorance.vault-search", "ignorance.md-lint", "ignorance.table-tools", "ignorance.outliner", "ignorance.natural-date"];
+const STORE_READY = ["ignorance.file-viewers", "ignorance.advanced", "ignorance.workspace", "ignorance.knowledge-graphs"];
 const all = readdirSync(ROOT, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
 const manifestOf = (id) => JSON.parse(readFileSync(join(ROOT, id, "typora-extension.json"), "utf8"));
 
@@ -32,7 +32,8 @@ test("每个文件查看器的入口页都存在，且扩展名不重复", () =>
   const seen = new Map();
   for (const id of all) {
     for (const v of manifestOf(id).contributes?.fileViewers ?? []) {
-      assert.ok(existsSync(join(ROOT, id, v.entry)), `${id}/${v.entry}`);
+      const entry = v.entry ?? manifestOf(id).main;
+      assert.ok(entry && existsSync(join(ROOT, id, entry)), `${id}/${entry}`);
       assert.ok(v.extensions.length > 0, `${id}:${v.id} 没有扩展名`);
       for (const ext of v.extensions) {
         assert.ok(!seen.has(ext), `${ext} 同时属于 ${seen.get(ext)} 和 ${id}`);
@@ -65,8 +66,8 @@ for (const id of STORE_READY) {
   });
 }
 
-test("文件查看器扩展不申请任何权限", () => {
-  assert.equal(manifestOf("ignorance.file-viewers").permissions, undefined);
+test("文件查看器仅申请工作区读取与 stat 进程权限", () => {
+  assert.deepEqual(manifestOf("ignorance.file-viewers").permissions, { workspace: "read", process: ["stat"] });
 });
 
 test("主题商店包：只含主题，清单与 theme.toml 满足规则", () => {

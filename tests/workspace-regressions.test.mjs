@@ -1,0 +1,208 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
+import { setTimeout as delay } from "node:timers/promises";
+
+const WORKSPACE = "../advanced/ignorance.workspace/";
+
+test("Bug A 复现：relations 视图在 detail-contexts 仅有其他侧栏数据时不应误报无关系", async () => {
+  const storage = new Map([
+    ["detail-contexts", {
+      "block-1": { updated: Date.now(), week: { view: "table", columns: [], count: 0, groups: [] } },
+    }],
+  ]);
+  const output = { textContent: "正在建立索引", childNodes: [], replaceChildren() { this.childNodes = []; }, append() {} };
+  let onDoc;
+  const timers = [];
+  const sdk = {
+    storage: {
+      get: async (key) => storage.get(key),
+      set: async (key, value) => { storage.set(key, value); },
+    },
+    onDocument: (fn) => { onDoc = fn; },
+  };
+  const context = {
+    window: { typora: { view: sdk }, addEventListener() {} },
+    document: {
+      hidden: false,
+      querySelector: () => output,
+      createElement: () => ({ append() {}, setAttribute() {}, addEventListener() {} }),
+      addEventListener() {},
+    },
+    setInterval: (fn) => { timers.push(fn); return timers.length; },
+    clearInterval() {},
+  };
+  runInNewContext(await readFile(new URL(WORKSPACE + "views/relations.js", import.meta.url), "utf8"), context);
+  onDoc({ blocks: [{ id: "block-1" }] });
+  await delay(30);
+  assert.equal(output.textContent, "正在建立索引", "未计算 relations 前不应误报没有当前笔记的关系");
+
+  // 当主线程显式写入 relations: null（当前笔记不在工作区）时，才显示无关系
+  storage.set("detail-contexts", {
+    "block-1": { updated: Date.now(), relations: null },
+  });
+  await timers[0]();
+  await delay(30);
+  assert.equal(output.textContent, "没有当前笔记的关系");
+});
+
+test("Bug B 复现：fence 缓存在跨日后即使 revision 未变也应重新计算", async () => {
+  const { registerIndexFence } = await import(WORKSPACE + "index/fences.js");
+  let currentDay = "2026-11-28";
+  let runs = 0;
+  let resolver;
+  const api = {
+    views: { registerFenceResolver: (_id, value) => { resolver = value; return { dispose() {} }; } },
+  };
+  const index = {
+    state: async () => ({ status: "ready", scope: "s1", revision: "rev-1", records: [] }),
+  };
+  const subscriptions = [];
+  registerIndexFence(
+    api,
+    index,
+    subscriptions,
+    "tasks",
+    () => ({}),
+    (_parsed, _records, today) => {
+      runs++;
+      return { day: today ?? currentDay };
+    },
+    "views/tasks.html",
+    { today: () => currentDay },
+  );
+  let onMessage;
+  let lastModel;
+  resolver.resolve({ source: "" }, {
+    postMessage: (m) => { lastModel = m; },
+    onMessage: (cb) => { onMessage = cb; },
+  });
+  await onMessage("ready");
+  assert.equal(runs, 1);
+  assert.equal(lastModel.day, "2026-11-28");
+
+  await onMessage("refresh");
+  assert.equal(runs, 1, "同一天且 revision 未变时继续命中缓存");
+
+  currentDay = "2026-11-29";
+  await onMessage("refresh");
+  assert.equal(runs, 2, "跨日后即使 revision 未变也必须重新计算");
+  assert.equal(lastModel.day, "2026-11-29");
+});
+
+test("Bug C 复现：已打开工作区但当前为未保存新笔记时，侧栏搜索仍应返回结果", async (t) => {
+  const { registerSearch } = await import(WORKSPACE + "index/search-controller.js");
+  const { parseVaultNote } = await import(WORKSPACE + "core/parse.js");
+  const storage = new Map([
+    ["search-request-unsaved-block", { id: "req-1", query: "星河", at: Date.now() }],
+  ]);
+  const subscriptions = [];
+  t.after(() => subscriptions.forEach((s) => s.dispose()));
+  const api = {
+    document: {
+      info: async () => ({ path: "" }),
+      getBlocks: async () => [{ id: "unsaved-block", type: "paragraph" }],
+    },
+    storage: {
+      get: async (k) => storage.get(k),
+      set: async (k, v) => { storage.set(k, v); },
+      remove: async (k) => { storage.delete(k); },
+      keys: async () => [...storage.keys()],
+    },
+    commands: { register: () => ({ dispose() {} }) },
+    ui: { input: async () => null, toast: async () => {}, quickPick: async () => null },
+  };
+  const record = parseVaultNote("项目/星河.md", "# 星河\n正文内容");
+  const index = {
+    state: async () => ({ status: "ready", scope: "s1", revision: "r1", records: [record] }),
+    onChange: () => ({ dispose() {} }),
+  };
+  registerSearch(api, index, subscriptions);
+  for (let i = 0; i < 20; i++) {
+    if (storage.get("search-response-unsaved-block")?.results) break;
+    await delay(50);
+  }
+  const response = storage.get("search-response-unsaved-block");
+  assert.ok(response?.results?.length === 1, "未保存新笔记上下文也应收到搜索结果");
+  assert.equal(response.results[0].name, "星河");
+});
+
+test("Bug D 复现：track 的 goal 显式单位与数据显式单位冲突时应拒绝绘制", async () => {
+  const { parseTrack, runTrack } = await import(WORKSPACE + "index/track.js");
+  const notes = [
+    { path: "日记/2026-11-20.md", properties: { date: "2026-11-20", 专注: "2h" }, tags: [] },
+    { path: "日记/2026-11-21.md", properties: { date: "2026-11-21", 专注: "3h" }, tags: [] },
+  ];
+  const result = runTrack(parseTrack("field: 专注\ngoal: 90min"), notes, "2026-11-21");
+  assert.equal(result.points.length, 0);
+  assert.match(result.message ?? "", /单位不一致/);
+});
+
+test("Bug E 复现：双 Worker 并发处理同一卡片的不同评分请求时应按 scope 锁串行且只计一次", async (t) => {
+  const { createReview } = await import(WORKSPACE + "index/review-controller.js");
+  const { parseVaultNote } = await import(WORKSPACE + "core/parse.js");
+  const { buildCards } = await import(WORKSPACE + "index/review.js");
+
+  const note = parseVaultNote("项目/甲.md", "问题 :: 答案");
+  const [card] = await buildCards([note]);
+  const storage = new Map();
+  const locks = new Map();
+  const lockKeys = [];
+  const subscriptions = [];
+  t.after(() => subscriptions.forEach((s) => s.dispose()));
+
+  const sharedStorage = {
+    get: async (k) => storage.get(k),
+    set: async (k, v) => { storage.set(k, v); },
+    remove: async (k) => { storage.delete(k); },
+    keys: async () => [...storage.keys()],
+    update: async (k, fn) => {
+      const before = storage.get(k);
+      // 模拟跨 Worker 异步读-改-写延迟：如果没有按 scope-review 加锁，两个并发 update 会互相覆盖
+      await delay(25);
+      const next = fn(before);
+      storage.set(k, next);
+      return next;
+    },
+  };
+  const sharedRuntime = {
+    lock: (key, work) => {
+      lockKeys.push(key);
+      const next = (locks.get(key) ?? Promise.resolve()).then(work);
+      locks.set(key, next.catch(() => {}));
+      return next;
+    },
+  };
+  const makeWorker = () => createReview(
+    {
+      settings: { get: () => false },
+      storage: sharedStorage,
+      runtime: sharedRuntime,
+      ui: { toast() {} },
+    },
+    { state: async () => ({ status: "ready", scope: "scope-dup", revision: "r1", records: [note] }) },
+    subscriptions,
+  );
+
+  // 启动两个独立 Worker 实例模拟双窗口
+  makeWorker();
+  makeWorker();
+  storage.set("review-request-win1", { card: card.id, version: 0, quality: 4, scope: "scope-dup", at: Date.now() });
+  storage.set("review-request-win2", { card: card.id, version: 0, quality: 5, scope: "scope-dup", at: Date.now() });
+
+  let responses;
+  for (let i = 0; i < 40; i++) {
+    responses = storage.get("review-responses");
+    if (responses?.["review-request-win1"] && responses?.["review-request-win2"]) break;
+    await delay(50);
+  }
+  assert.ok(responses?.["review-request-win1"] && responses?.["review-request-win2"]);
+  const errors = [responses["review-request-win1"].error, responses["review-request-win2"].error].sort();
+  assert.equal(errors[0], "", "应恰好有一次评分成功");
+  assert.match(errors[1], /其他窗口/, "第二次并发评分必须被拒绝");
+  const saved = storage.get("scope-dup-review");
+  assert.equal(saved.records[card.id].version, 1);
+  assert.deepEqual(Object.values(saved.history), [1]);
+  assert.ok(lockKeys.includes("scope-dup-review"), "评分写存储必须持有 scope 级锁");
+});

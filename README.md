@@ -79,7 +79,7 @@
 zsh scripts/install.sh
 ```
 
-主题复制到 `~/.config/Typora/Themes/ignorance`，`advanced/` 下的两个扩展（`ignorance.advanced`、`ignorance.file-viewers`）以软链接放到 `~/.config/Typora/Extensions/`，装完重启 Typora。
+主题复制到 `~/.config/Typora/Themes/ignorance`，`advanced/` 下的四个扩展（`ignorance.advanced`、`ignorance.workspace`、`ignorance.knowledge-graphs`、`ignorance.file-viewers`）以软链接放到 `~/.config/Typora/Extensions/`，装完重启 Typora。
 
 卸载：
 
@@ -97,14 +97,17 @@ zsh scripts/build-theme.sh
 zsh scripts/build-store.sh
 ```
 
-`theme/ignorance/` 和 `store/` 是构建产物，不进版本库。`build-store.sh` 按 Typora 扩展商店的目录结构组装主题包 `themes/ignorance-shiyao.ignorance/` 和扩展包 `extensions/ignorance.file-viewers/`、`extensions/ignorance.advanced/`，供提交到 [typora/typora-extensions](https://github.com/typora/typora-extensions) 使用；尚未提交。`ignorance.advanced` 不打包图表库（演示里的图表和流程图为内置绘制），整包约 1.2 MB，也在构建范围内。
+`theme/ignorance/` 和 `store/` 是构建产物，不进版本库。`build-store.sh` 按 Typora 扩展商店的目录结构组装主题包 `themes/ignorance-shiyao.ignorance/` 和四个扩展包（`extensions/ignorance.advanced/`、`extensions/ignorance.workspace/`、`extensions/ignorance.knowledge-graphs/`、`extensions/ignorance.file-viewers/`），供提交到 [typora/typora-extensions](https://github.com/typora/typora-extensions) 使用；其中 `ignorance.knowledge-graphs` 保持独立发布。`ignorance.advanced` 不打包图表库（演示里的图表和流程图为内置绘制），整包约 1.2 MB，也在构建范围内。
 
 | 路径 | 内容 |
 |---|---|
 | `theme/src/` | 主题源码：`theme.css`、`base.toml`（颜色与元素）、`layout.toml`（阅读宽度、段落节奏、标题编号、十字高亮、墨水屏）、`mascot.toml`（双猫） |
 | `theme/assets/` | 构建时内联为 data URI 的图片 |
-| `advanced/ignorance.advanced/` | 扩展：演示面板（内置图表与流程图）、行内徽章、格式化命令、片段、模板 |
+| `advanced/ignorance.advanced/` | 扩展：演示面板（内置图表与流程图）、行内徽章、格式整理、大纲、表格工具、自然语言日期、片段、模板 |
+| `advanced/ignorance.workspace/` | 扩展：工作区搜索、关系与反链、属性查询、任务汇总、数值追踪、间隔复习（共享同一索引） |
+| `advanced/ignorance.knowledge-graphs/` | 扩展：局部与全局知识图谱、关系浏览与可选模型整理（独立发布） |
 | `advanced/ignorance.file-viewers/` | 扩展：json、yaml、toml、代码、网页、Office 文档的预览（`viewers/`） |
+| `packages/vault-core/` | 工作区扫描、解析、缓存与侧栏快照共享源码 |
 | `theme/store/` | 主题商店包的清单、说明和封面图 |
 | `scripts/` | 构建与安装脚本、八套配色生成器、样式检查 |
 | `tests/` | 单元测试（`node --test`） |

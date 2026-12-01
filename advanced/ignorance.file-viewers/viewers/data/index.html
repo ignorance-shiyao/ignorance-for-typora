@@ -12,7 +12,12 @@
     <header>
       <span class="ficon" id="icon" data-kind="data" aria-hidden="true"></span>
       <div class="title"><span id="name"></span><span id="info"></span></div>
+      <div id="tree-tools" hidden>
+        <input id="search" type="search" aria-label="搜索键名或值" placeholder="搜索键名或值" />
+        <span id="copy-status" role="status"></span>
+      </div>
       <span class="spacer"></span>
+      <button id="m-wrap" type="button" aria-pressed="false" hidden aria-label="自动换行" title="自动换行"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" x2="21" y1="6" y2="6"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><line x1="3" x2="10" y1="18" y2="18"/></svg></button>
       <button id="expand" type="button" aria-label="全部展开" title="全部展开"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg></button>
       <button id="collapse" type="button" aria-label="全部折叠" title="全部折叠"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg></button>
       <div class="seg" role="group">
@@ -20,6 +25,7 @@
         <button id="m-src" type="button" aria-pressed="false" aria-label="源码" title="源码"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg></button>
       </div>
     </header>
-    <main><div id="tree"></div><pre id="src" hidden></pre><div id="err" hidden></div></main>
+    <textarea id="copy-text" aria-label="待复制内容" readonly hidden></textarea>
+    <main><div id="err" hidden></div><div id="tree"></div><div id="results" hidden></div><pre id="src" hidden></pre></main>
   </body>
 </html>

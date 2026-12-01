@@ -14,32 +14,43 @@ async function until(predicate) {
   throw new Error("模拟宿主没有收到预期结果");
 }
 
-function createHost(t, { notes, current, settings = {}, demand = {} }) {
+function createHost(t, { notes, current, settings = {}, demand = {}, folders }) {
   const values = new Map(Object.entries(demand));
   const files = new Map();
   const commands = new Map();
   const resolvers = new Map();
   const locks = new Map();
   const notices = [];
-  const state = { reads: 0, writes: 0, blockId: "first-block" };
+  const docChangeListeners = new Set();
+  const state = {
+    reads: 0,
+    writes: 0,
+    blockId: "first-block",
+    current,
+    folders: folders ?? [ROOT],
+    notes: { ...notes },
+  };
   const noop = () => ({ dispose() {} });
-  const paths = Object.keys(notes).map((name) => `${ROOT}/${name}`);
-  const currentPath = `${ROOT}/${current}`;
   const api = {
     settings: { get: (key) => key ? settings[key] : settings, onDidChange: noop },
     workspace: {
-      folders: () => [ROOT],
-      listFiles: () => paths,
+      folders: () => state.folders,
+      listFiles: () => Object.keys(state.notes).map((name) => `${ROOT}/${name}`),
       readFile: (path) => {
         state.reads++;
-        return notes[path.slice(ROOT.length + 1)];
+        const rel = path.slice(ROOT.length + 1);
+        if (!Object.hasOwn(state.notes, rel)) throw new Error("not found");
+        return state.notes[rel];
       },
     },
-    editor: { getMarkdown: () => notes[current], replaceDocument: () => { state.writes++; } },
+    editor: { getMarkdown: () => state.notes[state.current] ?? "", replaceDocument: () => { state.writes++; } },
     document: {
-      info: () => ({ path: currentPath }),
-      getBlocks: () => [{ id: state.blockId, type: "heading" }],
-      onDidChange: noop,
+      info: () => ({ path: state.current ? `${ROOT}/${state.current}` : "" }),
+      getBlocks: () => (state.blockId ? [{ id: state.blockId, type: "heading" }] : []),
+      onDidChange: (listener) => {
+        docChangeListeners.add(listener);
+        return { dispose: () => docChangeListeners.delete(listener) };
+      },
     },
     views: { registerFenceResolver: (id, value) => { resolvers.set(id, value); return noop(); } },
     commands: { register: (id, value) => { commands.set(id, value); return noop(); } },
@@ -78,7 +89,8 @@ function createHost(t, { notes, current, settings = {}, demand = {} }) {
     subscriptions.forEach((subscription) => subscription.dispose());
     globalThis.typora = saved;
   });
-  return { values, files, commands, resolvers, notices, state, subscriptions };
+  const emitDocChange = () => { for (const listener of docChangeListeners) listener(); };
+  return { values, files, commands, resolvers, notices, state, subscriptions, emitDocChange };
 }
 
 async function render(host, id, source) {
@@ -104,50 +116,53 @@ async function render(host, id, source) {
 const STAR = "---\nowner: 甲\ndate: 2026-11-16\n睡眠: 7\n---\n\n# 星河\n\n- [ ] 买菜 📅 2026-11-25\n\n问题 :: 答案\n";
 const REVIEW = "---\ndate: 2026-11-18\n睡眠: 7.5h\n---\n\n评审引用 [[星河]]\n";
 
-test("property-query：从激活到查询代码块出结果", async (t) => {
-  const host = createHost(t, { notes: { "项目/星河.md": STAR, "项目/评审.md": REVIEW }, current: "项目/星河.md" });
-  const { activate } = await import(ADVANCED + "ignorance.property-query/main.js");
+test("workspace：从激活到 query、tasks、track 三个代码块出结果且只扫描一次工作区", async (t) => {
+  const host = createHost(t, { notes: { "项目/星河.md": STAR, "项目/评审.md": REVIEW, "项目/空白.md": "没有属性\n" }, current: "项目/星河.md" });
+  const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
   activate({ subscriptions: host.subscriptions });
-  const model = await render(host, "query", "from: 项目/\nwhere: owner = \"甲\"\nfields: 文件, owner");
-  assert.deepEqual(model.groups[0].rows[0].cells, ["星河", "甲"]);
+
+  const qModel = await render(host, "query", "from: 项目/\nwhere: owner = \"甲\"\nfields: 文件, owner");
+  assert.deepEqual(qModel.groups[0].rows[0].cells, ["星河", "甲"]);
+
+  const tModel = await render(host, "tasks", "status: open");
+  assert.equal(tModel.count, 1);
+  assert.match(tModel.groups[0].rows[0].cells.join(" "), /买菜/);
+
+  const vModel = await render(host, "track", "from: 项目/\nfield: 睡眠\nrange: last 3660d");
+  assert.deepEqual(vModel.points.map(({ value }) => value), [7, 7.5]);
+  assert.equal(vModel.skipped, 1);
+
+  assert.equal(host.state.reads, 3, "six modules in workspace share one scan");
   assert.equal(host.state.writes, 0);
 });
 
-test("task-rollup：任务代码块只列出未完成任务", async (t) => {
-  const host = createHost(t, { notes: { "项目/星河.md": STAR, "项目/评审.md": REVIEW }, current: "项目/星河.md" });
-  const { activate } = await import(ADVANCED + "ignorance.task-rollup/main.js");
-  activate({ subscriptions: host.subscriptions });
-  const model = await render(host, "tasks", "status: open");
-  assert.equal(model.count, 1);
-  assert.match(model.groups[0].rows[0].cells.join(" "), /买菜/);
-  assert.equal(host.state.writes, 0);
-});
-
-test("value-track：图表代码块画出两篇日记的点并跳过没有字段的笔记", async (t) => {
-  const host = createHost(t, { notes: { "日记/a.md": STAR, "日记/b.md": REVIEW, "日记/c.md": "没有属性\n" }, current: "日记/a.md" });
-  const { activate } = await import(ADVANCED + "ignorance.value-track/main.js");
-  activate({ subscriptions: host.subscriptions });
-  const model = await render(host, "track", "from: 日记/\nfield: 睡眠\nrange: last 3660d");
-  assert.deepEqual(model.points.map(({ value }) => value), [7, 7.5]);
-  assert.equal(model.skipped, 1);
-});
-
-test("backlinks：当前笔记的侧栏数据包含反向链接", async (t) => {
+test("workspace：关系、未来七天任务与复习侧栏可同时活跃且互不覆盖", async (t) => {
+  const future = Date.now() + 60_000;
   const host = createHost(t, {
     notes: { "项目/星河.md": STAR, "项目/评审.md": REVIEW },
     current: "项目/星河.md",
-    demand: { "relations-demand": { "first-block": Date.now() + 60_000 } },
+    settings: { reviewReminders: false },
+    demand: {
+      "relations-demand": { "first-block": future },
+      "week-demand": { "first-block": future },
+      "review-demand": { "first-block": future },
+    },
   });
-  const { activate } = await import(ADVANCED + "ignorance.backlinks/main.js");
+  const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
   activate({ subscriptions: host.subscriptions });
-  const detail = await until(() => host.values.get("detail-contexts")?.["first-block"]?.relations);
-  assert.equal(detail.incoming.length, 1);
-  assert.equal(detail.incoming[0].name, "评审");
+  const ctx = await until(() => {
+    const entry = host.values.get("detail-contexts")?.["first-block"];
+    return entry?.relations && entry?.week && entry?.review ? entry : undefined;
+  });
+  assert.equal(ctx.relations.incoming.length, 1);
+  assert.equal(ctx.relations.incoming[0].name, "评审");
+  assert.equal(typeof ctx.week.count, "number");
+  assert.equal(ctx.review.next.question, "问题");
 });
 
-test("vault-search：搜索请求得到带高亮片段的结果，不写文档", async (t) => {
+test("workspace：搜索请求得到带高亮片段的结果，不写文档", async (t) => {
   const host = createHost(t, { notes: { "项目/星河.md": STAR, "项目/评审.md": REVIEW }, current: "项目/星河.md" });
-  const { activate } = await import(ADVANCED + "ignorance.vault-search/main.js");
+  const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
   activate({ subscriptions: host.subscriptions });
   host.values.set("search-request-first-block", { id: "search-one", query: "星河", at: Date.now() });
   const result = await until(() => host.values.get("search-response-first-block")?.results);
@@ -157,14 +172,14 @@ test("vault-search：搜索请求得到带高亮片段的结果，不写文档",
   assert.ok(host.commands.has("search-workspace"));
 });
 
-test("flashcards：重复评分只计一次，重建索引复用缓存且不写文档", async (t) => {
+test("workspace：重复评分只计一次，重建索引复用缓存且不写文档", async (t) => {
   const host = createHost(t, {
     notes: { "项目/星河.md": STAR },
     current: "项目/星河.md",
     settings: { reviewReminders: false },
     demand: { "review-demand": { "first-block": Date.now() + 60_000, "replacement-block": Date.now() + 60_000 } },
   });
-  const { activate } = await import(ADVANCED + "ignorance.flashcards/main.js");
+  const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
   activate({ subscriptions: host.subscriptions });
   const model = await until(() => host.values.get("detail-contexts")?.["first-block"]?.review?.next && host.values.get("detail-contexts")["first-block"].review);
   const card = model.next;
@@ -185,6 +200,7 @@ test("flashcards：重复评分只计一次，重建索引复用缓存且不写�
 
   host.state.blockId = "replacement-block";
   assert.ok(host.commands.has("rebuild-flashcards"));
+  assert.ok(host.commands.has("rebuild-workspace"));
   await host.commands.get("rebuild-flashcards")();
   assert.ok(host.notices.some((notice) => notice.includes("复用 1 个文件的解析缓存")));
   const replacement = await until(() => host.values.get("detail-contexts")?.["replacement-block"]?.review);
@@ -192,13 +208,121 @@ test("flashcards：重复评分只计一次，重建索引复用缓存且不写�
   assert.equal(replacement.next, null);
 });
 
-for (const id of ["property-query", "task-rollup", "value-track", "backlinks", "vault-search", "flashcards"]) {
-  test(`${id}：没有被使用时不扫描工作区`, async (t) => {
-    const host = createHost(t, { notes: { "项目/星河.md": STAR }, current: "项目/星河.md" });
-    const { activate } = await import(ADVANCED + `ignorance.${id}/main.js`);
-    activate({ subscriptions: host.subscriptions });
-    await delay(400);
-    assert.equal(host.state.reads, 0);
-    assert.equal(host.files.size, 0);
+test("workspace：没有被使用时不扫描工作区", async (t) => {
+  const host = createHost(t, { notes: { "项目/星河.md": STAR }, current: "项目/星河.md" });
+  const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
+  activate({ subscriptions: host.subscriptions });
+  await delay(400);
+  assert.equal(host.state.reads, 0);
+  assert.equal(host.files.size, 0);
+});
+
+test("workspace：编辑防抖更新共用索引且新建笔记无需重建即可被查询与搜索", async (t) => {
+  const host = createHost(t, { notes: { "项目/星河.md": STAR, "项目/评审.md": REVIEW }, current: "项目/星河.md" });
+  const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
+  activate({ subscriptions: host.subscriptions });
+
+  const initial = await render(host, "query", 'from: 项目/\nwhere: owner = "丙"');
+  assert.equal(initial.count, 0);
+  const readsAfterInitial = host.state.reads;
+
+  // 新建笔记并通过 document.onDidChange 触发 300ms 防抖写入
+  host.state.current = "项目/火星.md";
+  host.state.notes["项目/火星.md"] = "---\nowner: 丙\n---\n\n# 火星计划\n\n- [ ] 火星任务 📅 2026-11-29\n";
+  host.emitDocChange();
+  await delay(420);
+
+  const afterQuery = await render(host, "query", 'from: 项目/\nwhere: owner = "丙"');
+  assert.equal(afterQuery.count, 1);
+  assert.equal(afterQuery.groups[0].rows[0].cells[0], "火星");
+
+  host.values.set("search-request-first-block", { id: "search-mars", query: "火星计划", at: Date.now() });
+  const searchResult = await until(() => {
+    const res = host.values.get("search-response-first-block");
+    return res?.id === "search-mars" ? res.results : undefined;
   });
-}
+  assert.equal(searchResult[0].name, "火星");
+  assert.equal(host.state.reads, readsAfterInitial, "新建笔记增量写入不应重新扫描整个工作区");
+});
+
+test("workspace：停用后清理所有定时器与防抖回调，不再扫描或响应请求", async (t) => {
+  const host = createHost(t, { notes: { "项目/星河.md": STAR }, current: "项目/星河.md" });
+  const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
+  activate({ subscriptions: host.subscriptions });
+
+  // 触发防抖编辑后立即停用
+  host.emitDocChange();
+  while (host.subscriptions.length) host.subscriptions.pop().dispose();
+
+  host.values.set("relations-demand", { "first-block": Date.now() + 60_000 });
+  host.values.set("search-request-first-block", { id: "after-dispose", query: "星河", at: Date.now() });
+  await delay(450);
+
+  assert.equal(host.state.reads, 0, "停用后不应再触发工作区扫描");
+  assert.equal(host.values.get("search-response-first-block"), undefined, "停用后不应再响应搜索请求");
+  assert.equal(host.values.get("detail-contexts"), undefined, "停用后不应再刷新侧栏快照");
+});
+
+test("workspace：空工作区与多视图交替切换表现准确且不互相覆盖", async (t) => {
+  const host = createHost(t, {
+    notes: { "项目/星河.md": STAR, "项目/评审.md": REVIEW },
+    current: "项目/星河.md",
+    folders: [],
+  });
+  const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
+  activate({ subscriptions: host.subscriptions });
+
+  const emptyFence = await render(host, "query", "from: 项目/");
+  assert.match(emptyFence.message ?? "", /打开工作区/);
+  assert.equal(host.state.reads, 0);
+
+  // 打开工作区后，先只激活 week 侧栏，再切入 relations，再切换当前文档
+  host.state.folders = [ROOT];
+  const future = Date.now() + 60_000;
+  host.values.set("week-demand", { "first-block": future });
+  await host.commands.get("rebuild-workspace")();
+  const weekOnly = await until(() => host.values.get("detail-contexts")?.["first-block"]);
+  assert.ok(weekOnly.week);
+  assert.equal(Object.hasOwn(weekOnly, "relations"), false, "未请求 relations 时不应写入空 relations 字段");
+
+  host.values.set("relations-demand", { "first-block": future });
+  // 未保存路径时 details.js 跳过刷新，不应把空值写入已有上下文
+  host.state.current = "";
+  await delay(120);
+  assert.equal(Object.hasOwn(host.values.get("detail-contexts")?.["first-block"] ?? {}, "relations"), false);
+  host.state.current = "项目/评审.md";
+  host.state.blockId = "review-block";
+  host.values.set("week-demand", { "review-block": future });
+  host.values.set("relations-demand", { "review-block": future });
+  await host.commands.get("rebuild-workspace")();
+  const switched = await until(() => {
+    const entry = host.values.get("detail-contexts")?.["review-block"];
+    return entry?.week && entry?.relations ? entry : undefined;
+  });
+  assert.equal(switched.relations.current.name, "评审");
+  assert.equal(switched.relations.outgoing[0].path, "项目/星河.md");
+});
+
+test("workspace：扫描不完整时重建卡片索引跳过清理，保留既有复习排期", async (t) => {
+  const host = createHost(t, {
+    notes: { "项目/星河.md": STAR, "项目/损坏.md": "无法读取" },
+    current: "项目/星河.md",
+    settings: { reviewReminders: false },
+    demand: { "review-demand": { "first-block": Date.now() + 60_000 } },
+  });
+  const origRead = globalThis.typora.workspace.readFile;
+  globalThis.typora.workspace.readFile = (path) => {
+    if (path.endsWith("损坏.md")) throw new Error("EACCES");
+    return origRead(path);
+  };
+
+  const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
+  activate({ subscriptions: host.subscriptions });
+  const model = await until(() => host.values.get("detail-contexts")?.["first-block"]?.review);
+  const existingRecord = { ease: 2.5, repetitions: 2, interval: 6, due: "2026-12-04", reviewed: "2026-11-28", version: 2 };
+  host.values.set(model.scope + "-review", { records: { "orphan-card-in-unreadable-note": existingRecord }, history: {} });
+
+  await host.commands.get("rebuild-flashcards")();
+  const after = host.values.get(model.scope + "-review");
+  assert.deepEqual(after.records["orphan-card-in-unreadable-note"], existingRecord, "扫描不完整时不得清理排期记录");
+});

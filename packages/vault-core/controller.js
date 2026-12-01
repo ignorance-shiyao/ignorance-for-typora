@@ -110,7 +110,8 @@ export function createIndex(api, fields) {
       records = existing.entries.map(({ note, live }) => live ?? note);
       recordLists.set(existing, records);
     }
-    return { status: "ready", root, scope: key, revision: existing.revision, records };
+    const incomplete = Boolean(existing.limit || existing.depthLimit || existing.unreadable?.length);
+    return { status: "ready", root, scope: key, revision: existing.revision, records, incomplete };
   }
 
   async function updateCurrent() {
@@ -123,23 +124,29 @@ export function createIndex(api, fields) {
     const digest = await contentHash(markdown);
     if ((await api.document.info())?.path !== info.path) return;
     const key = await cacheFile(root);
+    let changed = false;
     await api.runtime.lock(key, async () => {
       const existing = await readSnapshot(key);
       if (!existing || existing.fieldKey !== fieldKey) return;
       const position = existing.entries.findIndex((item) => item.note.path === path);
-      if (position < 0) return;
-      const entry = { ...existing.entries[position] };
-      if (digest === entry.hash) {
-        if (!entry.live) return;
-        delete entry.live;
-        delete entry.liveHash;
-      } else {
-        if (entry.liveHash === digest) return;
-        entry.live = parseVaultNote(path, markdown, fields);
-        entry.liveHash = digest;
-      }
       const entries = [...existing.entries];
-      entries[position] = entry;
+      if (position < 0) {
+        const parsed = parseVaultNote(path, markdown, fields);
+        entries.push({ hash: "", note: parsed, live: parsed, liveHash: digest });
+      } else {
+        const entry = { ...existing.entries[position] };
+        if (digest === entry.hash) {
+          if (!entry.live) return;
+          delete entry.live;
+          delete entry.liveHash;
+        } else {
+          if (entry.liveHash === digest) return;
+          entry.live = parseVaultNote(path, markdown, fields);
+          entry.liveHash = digest;
+        }
+        entries[position] = entry;
+      }
+      changed = true;
       const updated = { ...existing, entries, revision: globalThis.crypto.randomUUID() };
       try {
         await writeSnapshot(key, updated);
@@ -147,7 +154,7 @@ export function createIndex(api, fields) {
         await api.ui.toast(`索引缓存未写入：${error.message}`);
       }
     });
-    notify();
+    if (changed) notify();
   }
 
   function onChange(listener) {

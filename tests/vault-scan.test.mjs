@@ -160,3 +160,45 @@ test("announces the first scan when a workspace opens after Worker startup", asy
   assert.equal((await index.state()).records.length, 1);
   assert.equal(notices.filter((notice) => /已索引 1 个文件，\d+ 毫秒/.test(notice)).length, 1);
 });
+
+test("filters non-markdown and excluded files before applying the 5000 note cap", async () => {
+  const files = [
+    ...Array.from({ length: 5000 }, (_, i) => `/vault/assets/img-${i}.png`),
+    "/vault/notes/after-assets.md",
+  ];
+  const result = await scanNotes(
+    { listFiles: () => files, readFile: () => "# 资产后的笔记" },
+    "/vault",
+    undefined,
+  );
+  assert.deepEqual(result.entries.map(({ note }) => note.path), ["notes/after-assets.md"]);
+  assert.equal(result.limit, true);
+});
+
+test("updateCurrent inserts a newly created note into the ready index", async () => {
+  const root = "/workspace";
+  const cache = new Map();
+  const metadata = new Map();
+  let currentPath = `${root}/existing.md`;
+  let currentMarkdown = "# 旧笔记";
+  const index = createIndex({
+    settings: { get: () => "" },
+    workspace: { folders: () => [root], listFiles: () => [`${root}/existing.md`], readFile: () => "# 旧笔记" },
+    document: { info: () => ({ path: currentPath }) },
+    editor: { getMarkdown: () => currentMarkdown },
+    storage: {
+      get: (key) => metadata.get(key),
+      set: (key, value) => metadata.set(key, value),
+      files: { readText: (key) => cache.get(key), write: (key, value) => cache.set(key, value) },
+    },
+    runtime: { lock: async (_key, work) => work() },
+    ui: { toast() {} },
+  });
+  await index.rebuild();
+  currentPath = `${root}/new-note.md`;
+  currentMarkdown = "# 新建笔记";
+  await index.updateCurrent();
+  const { records } = await index.state();
+  assert.deepEqual(records.map((r) => r.path), ["existing.md", "new-note.md"]);
+  assert.equal(records[1].headings[0].text, "新建笔记");
+});

@@ -105,5 +105,7 @@ test("dispatcher: routes by diagram type and rejects the rest", () => {
   assert.match(renderMermaidSvg("sequenceDiagram\n A->>B: hi", light), /^<svg/);
   assert.match(renderMermaidSvg('pie\n "a" : 1\n "b" : 2', light), /a 33\.3%/);
   assert.match(renderMermaidSvg("gantt\n dateFormat YYYY-MM-DD\n a :2026-11-01, 2d", light), /^<svg/);
-  assert.throws(() => renderMermaidSvg("classDiagram\n A <|-- B", light), /流程图、序列图、饼图和甘特图/);
+  for (const unsupported of ["classDiagram\n A <|-- B", "erDiagram\n A ||--o{ B : has", "stateDiagram-v2\n [*] --> A"]) {
+    assert.throws(() => renderMermaidSvg(unsupported, light), /流程图、序列图、饼图和甘特图/);
+  }
 });

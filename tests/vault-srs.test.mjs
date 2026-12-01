@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseVaultNote } from "../advanced/ignorance.flashcards/core/parse.js";
-import { buildCards, noteCards, reviewQueue, recordRating, scheduleCard, pruneReviews } from "../advanced/ignorance.flashcards/index/review.js";
+import { parseVaultNote } from "../advanced/ignorance.workspace/core/parse.js";
+import { buildCards, noteCards, reviewQueue, recordRating, scheduleCard, pruneReviews } from "../advanced/ignorance.workspace/index/review.js";
 
 test("recognizes three card formats and distinguishes matching questions by path", async () => {
   const source = "要点 :: 答案\n\n为何？\n?\n因为甲\n还有乙\n\n核对 ==答案== #flashcard\n\n```md\n伪造 :: 忽略\n```";
@@ -37,4 +37,30 @@ test("rejects duplicate or stale scores while pruning deleted cards", async () =
   assert.equal(reviewQueue([card], first.records, day).reviewedToday, 1);
   assert.equal(reviewQueue([card], first.records, day).due, 0);
   assert.deepEqual(pruneReviews(first.records, []), {});
+});
+
+test("createReview.prune skips deleting records when index snapshot is incomplete", async () => {
+  const { createReview } = await import("../advanced/ignorance.workspace/index/review-controller.js");
+  const [card] = await buildCards([parseVaultNote("甲.md", "问题 :: 答案")]);
+  const stored = new Map([["scope-1-review", { records: { [card.id]: { interval: 6, due: "2026-11-28", version: 1 } } }]]);
+  const subscriptions = [];
+  const review = createReview(
+    {
+      settings: { get: () => false },
+      storage: {
+        keys: async () => [],
+        get: async (k) => stored.get(k),
+        update: async (k, fn) => { stored.set(k, fn(stored.get(k))); },
+      },
+      ui: { toast() {} },
+    },
+    { state: async () => ({ status: "ready", scope: "scope-1", revision: "r1", records: [], incomplete: true }) },
+    subscriptions,
+  );
+  try {
+    await review.prune({ status: "ready", scope: "scope-1", revision: "r1", records: [], incomplete: true });
+    assert.ok(stored.get("scope-1-review").records[card.id], "records must not be pruned when index is incomplete");
+  } finally {
+    for (const sub of subscriptions) sub.dispose();
+  }
 });
