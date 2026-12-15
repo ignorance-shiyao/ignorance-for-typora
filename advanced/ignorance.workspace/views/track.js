@@ -38,6 +38,7 @@ function chartNode(markup, palette) {
 
 function render(model) {
   output.replaceChildren();
+  if (model.indexWarning) output.append(indexWarningNode(model.indexWarning));
   if (model.chart) {
     output.append(chartNode(model.chart), element("p", model.summary));
   } else if (model.message) {

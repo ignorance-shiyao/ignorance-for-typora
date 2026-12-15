@@ -38,6 +38,7 @@ function valueNode(model, row, index) {
 
 function render(model) {
   output.replaceChildren();
+  if (model.indexWarning) output.append(indexWarningNode(model.indexWarning));
   if (model.message) {
     output.append(element("p", model.message));
   } else if (model.view === "count") {

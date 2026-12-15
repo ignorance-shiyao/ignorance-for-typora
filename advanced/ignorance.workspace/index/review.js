@@ -36,13 +36,18 @@ export function noteCards(note) {
 export async function buildCards(notes, hash = contentHash) {
   const cards = [];
   for (const note of notes) {
-    const unique = new Set();
+    const unique = new Map();
     const batch = [];
     for (const { question, answer, identity, index } of noteCards(note)) {
       const key = `${note.path}\0${identity ?? question}${identity ? `\0${index}` : ""}`;
-      if (unique.has(key)) continue;
-      unique.add(key);
-      batch.push({ path: note.path, name: note.name, question, answer, key });
+      const existing = unique.get(key);
+      if (existing) {
+        if (existing.answer !== answer) existing.answerConflict = true;
+        continue;
+      }
+      const card = { path: note.path, name: note.name, question, answer, key };
+      unique.set(key, card);
+      batch.push(card);
     }
     for (let i = 0; i < batch.length; i += 32) {
       const next = await Promise.all(batch.slice(i, i + 32).map(async ({ key, ...card }) => ({ ...card, id: await hash(key) })));
@@ -72,11 +77,6 @@ export function recordRating(records, id, version, quality, today = localToday()
     return { records, updated: false };
   }
   return { records: { ...records, [id]: scheduleCard(previous, quality, today) }, updated: true };
-}
-
-export function pruneReviews(records, cards) {
-  const active = new Set(cards.map(({ id }) => id));
-  return Object.fromEntries(Object.entries(records).filter(([id]) => active.has(id)));
 }
 
 export function reviewQueue(cards, records, today = localToday(), daysReviewed = []) {

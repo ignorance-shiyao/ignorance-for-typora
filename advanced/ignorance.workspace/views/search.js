@@ -10,8 +10,11 @@ let updates = Promise.resolve();
 
 function show(response) {
   matches.replaceChildren();
+  if (response.indexWarning) matches.append(indexWarningNode(response.indexWarning));
   if (response.message || !response.results?.length) {
-    matches.textContent = response.message ?? "没有匹配的文件";
+    const empty = document.createElement("p");
+    empty.textContent = response.message ?? "没有匹配的文件";
+    matches.append(empty);
     return;
   }
   for (const result of response.results) {

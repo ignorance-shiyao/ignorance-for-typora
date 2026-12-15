@@ -223,11 +223,14 @@ function showReview(model) {
     renderMigration();
     return;
   }
+  if (model.indexWarning) output.append(indexWarningNode(model.indexWarning));
   output.append(element("p", `到期 ${model.due} · 已复习 ${model.reviewedToday} · 连续 ${model.streak} 天`));
+  if (model.conflictCount) output.append(element("p", `同题不同答案 · ${model.conflictCount} 组，仅保留首张`));
   if (!model.next) {
     output.append(element("p", "没有到期卡片"));
   } else {
     const { next } = model;
+    if (next.answerConflict) output.append(element("p", "这道题有多个答案，当前显示首张卡片"));
     const question = element("p", next.question);
     question.className = "review-text";
     output.append(question, pathValue(next.name, next.path));
@@ -337,7 +340,7 @@ async function readReview() {
     renderMigration();
     return;
   }
-  const data = stored?.review;
+  const data = stored?.review && { ...stored.review, indexWarning: stored.indexWarning };
   let changed = JSON.stringify(data) !== JSON.stringify(reviewModel);
   const pending = inFlight;
   if (pending && data && pending.scope === data.scope) {

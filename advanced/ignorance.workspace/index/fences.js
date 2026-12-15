@@ -1,3 +1,4 @@
+import { indexWarning } from "./index-warning.js";
 import { localToday } from "./query.js";
 
 export function registerIndexFence(api, index, subscriptions, id, parse, run, entry = `views/${id}.html`, options = {}) {
@@ -34,7 +35,7 @@ export function registerIndexFence(api, index, subscriptions, id, parse, run, en
                 revision = state.revision;
                 cachedDay = today;
               }
-              result = cachedResult;
+              result = { ...cachedResult, indexWarning: indexWarning(state) };
             } else {
               result = { message: state.message ?? (state.status === "indexing" ? "正在建立索引" : "请先打开工作区文件夹") };
             }

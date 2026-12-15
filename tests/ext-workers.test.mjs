@@ -319,10 +319,32 @@ test("workspace：扫描不完整时重建卡片索引跳过清理，保留既�
   const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
   activate({ subscriptions: host.subscriptions });
   const model = await until(() => host.values.get("detail-contexts")?.["first-block"]?.review);
+  assert.deepEqual(host.values.get("detail-contexts")["first-block"].indexWarning, {
+    indexed: 1, limit: false, depthLimit: false, unreadable: ["项目/损坏.md"],
+  });
   const existingRecord = { ease: 2.5, repetitions: 2, interval: 6, due: "2026-12-04", reviewed: "2026-11-28", version: 2 };
   host.values.set(model.scope + "-review", { records: { "orphan-card-in-unreadable-note": existingRecord }, history: {} });
 
   await host.commands.get("rebuild-flashcards")();
   const after = host.values.get(model.scope + "-review");
   assert.deepEqual(after.records["orphan-card-in-unreadable-note"], existingRecord, "扫描不完整时不得清理排期记录");
+});
+
+test("workspace：完整扫描后重建工作区或卡片索引仍保留失联排期", async (t) => {
+  const host = createHost(t, {
+    notes: { "项目/星河.md": STAR },
+    current: "项目/星河.md",
+    settings: { reviewReminders: false },
+    demand: { "review-demand": { "first-block": Date.now() + 60_000 } },
+  });
+  const { activate } = await import(ADVANCED + "ignorance.workspace/main.js");
+  activate({ subscriptions: host.subscriptions });
+  const model = await until(() => host.values.get("detail-contexts")?.["first-block"]?.review);
+  const existingRecord = { ease: 2.5, repetitions: 2, interval: 6, due: "2026-12-04", reviewed: "2026-11-28", version: 2 };
+  host.values.set(model.scope + "-review", { records: { "moved-card": existingRecord }, history: {} });
+
+  for (const command of ["rebuild-workspace", "rebuild-flashcards"]) {
+    await host.commands.get(command)();
+    assert.deepEqual(host.values.get(model.scope + "-review").records["moved-card"], existingRecord, command);
+  }
 });

@@ -1,3 +1,4 @@
+import { indexWarning } from "./index/index-warning.js";
 import { createIndex } from "./core/controller.js";
 import { registerDetailSnapshots } from "./core/details.js";
 import { relativePath } from "./core/scan.js";
@@ -30,7 +31,7 @@ export function activate(ctx) {
     ctx.subscriptions,
     async (records, documentPath, state) => {
       if (disposed) return {};
-      const detail = {};
+      const detail = { indexWarning: indexWarning(state) };
       if (activeDemands.relations) {
         if (!graph || state.revision !== graphRevision) {
           graph = createRelations(records);
@@ -66,10 +67,9 @@ export function activate(ctx) {
   );
 
   const report = (error) => typora.ui.toast(`工作区索引更新失败：${error.message}`);
-  const rebuildAndPrune = async () => {
+  const rebuildIndex = async () => {
     try {
       await index.rebuild({ announce: true });
-      await review.prune(await index.state({ start: false }));
     } catch (error) {
       await report(error);
     }
@@ -77,8 +77,8 @@ export function activate(ctx) {
 
   let pendingUpdate;
   ctx.subscriptions.push(
-    typora.commands.register("rebuild-workspace", rebuildAndPrune),
-    typora.commands.register("rebuild-flashcards", rebuildAndPrune),
+    typora.commands.register("rebuild-workspace", rebuildIndex),
+    typora.commands.register("rebuild-flashcards", rebuildIndex),
     typora.commands.register("export-flashcards", () => review.exportCommand()),
     typora.commands.register("import-flashcards", () => review.importCommand()),
     typora.document.onDidChange(() => {

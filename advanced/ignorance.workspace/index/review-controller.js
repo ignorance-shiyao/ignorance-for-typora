@@ -1,5 +1,5 @@
 import { cacheFile } from "../core/store.js";
-import { buildCards, pruneReviews, recordRating, reviewQueue } from "./review.js";
+import { buildCards, recordRating, reviewQueue } from "./review.js";
 import { applyReviewMerge, exportReviewBackup, parseReviewImport, planReviewMerge } from "./review-migration.js";
 import { localToday } from "./query.js";
 
@@ -43,7 +43,7 @@ export function createReview(api, index, subscriptions) {
     const stored = (await api.storage.get(state.scope + "-review")) ?? {};
     const today = localToday();
     const queue = reviewQueue(cards, stored.records ?? {}, today, Object.keys(stored.history ?? {}));
-    return { ...queue, reviewedToday: stored.history?.[today] ?? queue.reviewedToday, scope: state.scope };
+    return { ...queue, conflictCount: cards.filter((card) => card.answerConflict).length, reviewedToday: stored.history?.[today] ?? queue.reviewedToday, scope: state.scope };
   }
 
   async function score(state, request) {
@@ -174,15 +174,6 @@ export function createReview(api, index, subscriptions) {
     }
   }
 
-  async function prune(state) {
-    if (state.status !== "ready" || state.incomplete) return;
-    const { cards } = await prepare(state);
-    await withReviewLock(state.scope, () => api.storage.update(state.scope + "-review", (previous) => {
-      if (!previous) return {};
-      return { ...previous, records: pruneReviews(previous.records ?? {}, cards) };
-    }));
-  }
-
   async function remind() {
     if (api.settings.get("reviewReminders") === false) return;
     const state = await index.state({ start: false });
@@ -238,5 +229,5 @@ export function createReview(api, index, subscriptions) {
   }
   const timer = setInterval(() => void poll().catch(report), 400);
   subscriptions.push({ dispose() { disposed = true; clearInterval(timer); } });
-  return { model, prune, exportBackup, previewImport, applyImport, exportCommand, importCommand };
+  return { model, exportBackup, previewImport, applyImport, exportCommand, importCommand };
 }

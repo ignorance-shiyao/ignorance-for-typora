@@ -1,3 +1,4 @@
+import { indexWarning } from "./index-warning.js";
 import { createSearchIndex, parseSearch, searchNotes } from "./search.js";
 
 const MAX_RESULTS = 30;
@@ -5,6 +6,7 @@ const EXPIRY = 20_000;
 
 export function registerSearch(api, index, subscriptions) {
   let cached;
+  let warning;
   let cachedScope;
   let cachedRevision;
   let invalidated = true;
@@ -25,6 +27,7 @@ export function registerSearch(api, index, subscriptions) {
       cachedScope = state.scope;
       cachedRevision = state.revision;
     }
+    warning = indexWarning(state);
     invalidated = false;
     refreshAt = Date.now() + 5000;
     return cached;
@@ -36,7 +39,7 @@ export function registerSearch(api, index, subscriptions) {
       const parsed = parseSearch(source);
       const searchIndex = await getSearchIndex();
       return searchIndex
-        ? { results: searchNotes(searchIndex, parsed, MAX_RESULTS) }
+        ? { results: searchNotes(searchIndex, parsed, MAX_RESULTS), indexWarning: warning }
         : { message: "正在建立索引" };
     } catch (error) {
       return { message: error.message };

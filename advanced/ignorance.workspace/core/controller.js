@@ -110,8 +110,13 @@ export function createIndex(api, fields) {
       records = existing.entries.map(({ note, live }) => live ?? note);
       recordLists.set(existing, records);
     }
-    const incomplete = Boolean(existing.limit || existing.depthLimit || existing.unreadable?.length);
-    return { status: "ready", root, scope: key, revision: existing.revision, records, incomplete };
+    const scanIssues = {
+      limit: Boolean(existing.limit),
+      depthLimit: Boolean(existing.depthLimit),
+      unreadable: existing.unreadable ?? [],
+    };
+    const incomplete = Boolean(scanIssues.limit || scanIssues.depthLimit || scanIssues.unreadable.length);
+    return { status: "ready", root, scope: key, revision: existing.revision, records, incomplete, scanIssues };
   }
 
   async function updateCurrent() {

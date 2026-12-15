@@ -39,6 +39,7 @@ function valueNode(model, row, index) {
 
 function render(model) {
   output.replaceChildren();
+  if (model.indexWarning) output.append(indexWarningNode(model.indexWarning));
   if (model.message) {
     output.append(element("p", model.message));
   } else if (!model.count) {
@@ -172,7 +173,7 @@ if (isFenceResults) {
     }
     const stored = (await sdk.storage.get("detail-contexts"))?.[context];
     if (activeBlock !== context) return;
-    const model = stored?.week ?? { message: stored?.message ?? (stored?.status === "no-workspace" ? "请先打开工作区文件夹" : "正在建立索引") };
+    const model = stored?.week ? { ...stored.week, indexWarning: stored.indexWarning } : { message: stored?.message ?? (stored?.status === "no-workspace" ? "请先打开工作区文件夹" : "正在建立索引") };
     const next = JSON.stringify(model);
     if (next !== shown) {
       render(model);

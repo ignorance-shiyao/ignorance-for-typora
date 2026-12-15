@@ -49,6 +49,7 @@ test("Bug A 复现：relations 视图在 detail-contexts 仅有其他侧栏数�
 
 test("Bug B 复现：fence 缓存在跨日后即使 revision 未变也应重新计算", async () => {
   const { registerIndexFence } = await import(WORKSPACE + "index/fences.js");
+  let incomplete = false;
   let currentDay = "2026-11-28";
   let runs = 0;
   let resolver;
@@ -56,7 +57,7 @@ test("Bug B 复现：fence 缓存在跨日后即使 revision 未变也应重新�
     views: { registerFenceResolver: (_id, value) => { resolver = value; return { dispose() {} }; } },
   };
   const index = {
-    state: async () => ({ status: "ready", scope: "s1", revision: "rev-1", records: [] }),
+    state: async () => ({ status: "ready", scope: "s1", revision: "rev-1", records: [], incomplete }),
   };
   const subscriptions = [];
   registerIndexFence(
@@ -80,6 +81,12 @@ test("Bug B 复现：fence 缓存在跨日后即使 revision 未变也应重新�
   });
   await onMessage("ready");
   assert.equal(runs, 1);
+  incomplete = true;
+  await onMessage("refresh");
+  assert.deepEqual(lastModel.indexWarning, { indexed: 0 });
+  incomplete = false;
+  await onMessage("refresh");
+  assert.equal(lastModel.indexWarning, undefined);
   assert.equal(lastModel.day, "2026-11-28");
 
   await onMessage("refresh");
@@ -205,4 +212,28 @@ test("Bug E 复现：双 Worker 并发处理同一卡片的不同评分请求时
   assert.equal(saved.records[card.id].version, 1);
   assert.deepEqual(Object.values(saved.history), [1]);
   assert.ok(lockKeys.includes("scope-dup-review"), "评分写存储必须持有 scope 级锁");
+});
+
+test("索引不完整详情展示上限、目录深度和失败路径", async () => {
+  const document = {
+    createElement(tag) {
+      return {
+        tag, children: [], textContent: "",
+        get childElementCount() { return this.children.length; },
+        append(...nodes) { this.children.push(...nodes); },
+        addEventListener() {},
+      };
+    },
+  };
+  const context = { document };
+  runInNewContext(await readFile(new URL(WORKSPACE + "views/index-warning.js", import.meta.url), "utf8"), context);
+  const details = context.indexWarningNode({
+    indexed: 4999, limit: true, depthLimit: true, unreadable: ["示例/<未读>.md"],
+  });
+  const [summary, count, reasons] = details.children;
+  assert.equal(summary.textContent, "索引不完整");
+  assert.equal(count.textContent, "已索引 4999 篇笔记");
+  assert.match(reasons.children[0].textContent, /5,000/);
+  assert.match(reasons.children[1].textContent, /8 层/);
+  assert.equal(reasons.children[2].children[0].children[0].textContent, "示例/<未读>.md");
 });

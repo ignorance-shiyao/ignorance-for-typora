@@ -89,7 +89,7 @@ async function readRelations() {
   if (context !== currentContext) return;
   const hasRelations = Boolean(stored) && Object.hasOwn(stored, "relations");
   const signature = JSON.stringify(
-    hasRelations ? { relations: stored.relations } : { message: stored?.message ?? null, status: stored?.status ?? null },
+    hasRelations ? { relations: stored.relations, indexWarning: stored.indexWarning } : { message: stored?.message ?? null, status: stored?.status ?? null },
   );
   if (signature === shownSnapshot) return;
   shownSnapshot = signature;
@@ -97,7 +97,10 @@ async function readRelations() {
   else if (!stored || stored.status === "indexing") output.textContent = "正在建立索引";
   else if (stored.status === "no-workspace") output.textContent = "请先打开工作区文件夹";
   else if (!hasRelations) output.textContent = "正在建立索引";
-  else showRelations(stored.relations);
+  else {
+    showRelations(stored.relations);
+    if (stored.indexWarning) output.prepend(indexWarningNode(stored.indexWarning));
+  }
 }
 
 function refresh() {
