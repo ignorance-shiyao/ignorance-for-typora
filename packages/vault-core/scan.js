@@ -60,7 +60,8 @@ export async function scanNotes(workspace, root, previous, options = {}) {
         const digest = await hash(contents);
         const saved = cached.get(path);
         if (saved?.hash === digest) {
-          return { hash: digest, note: saved.note, live: saved.live, liveHash: saved.liveHash, reused: true };
+          // 草稿覆盖层只在编辑时由 updateCurrent 写入；重建时丢弃，避免放弃的草稿一直留在索引里。
+          return { hash: digest, note: saved.note, reused: true };
         }
         return { hash: digest, note: parseVaultNote(path, contents, fields) };
       } catch {

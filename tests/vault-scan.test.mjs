@@ -60,7 +60,9 @@ test("shares current note edits across controllers using the same cache", async 
   assert.equal((await second.state()).records[0].properties.status, "更新");
   await second.rebuild();
   assert.equal((await first.state()).records[0].properties.status, "更新");
+  // 保存后编辑器与磁盘内容一致。
   diskMarkdown = "---\nstatus: 已保存\n---\n";
+  editorMarkdown = diskMarkdown;
   await first.rebuild();
   assert.equal((await second.state()).records[0].properties.status, "已保存");
 });

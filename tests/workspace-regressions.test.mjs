@@ -237,3 +237,17 @@ test("索引不完整详情展示上限、目录深度和失败路径", async ()
   assert.match(reasons.children[1].textContent, /8 层/);
   assert.equal(reasons.children[2].children[0].children[0].textContent, "示例/<未读>.md");
 });
+
+test("重建索引不保留已放弃的草稿内容", async () => {
+  const { scanNotes } = await import("../packages/vault-core/scan.js");
+  const workspace = {
+    listFiles: async () => ["/示例/甲.md"],
+    readFile: async () => "已保存",
+  };
+  const first = await scanNotes(workspace, "/示例");
+  const [entry] = first.entries;
+  const previous = { ...first, entries: [{ ...entry, live: { ...entry.note, body: "草稿" }, liveHash: "x" }] };
+  const rebuilt = await scanNotes(workspace, "/示例", previous);
+  assert.equal(rebuilt.entries[0].live, undefined);
+  assert.equal(rebuilt.reused, 1);
+});

@@ -81,6 +81,10 @@ export function createIndex(api, fields) {
       if (announce) notices.push(`复用 ${result.reused} 个文件的解析缓存`);
       if (announce || notices.length > 1) await api.ui.toast(notices.join("。"));
       return result;
+    }).then(async (result) => {
+      // 重建丢弃了草稿覆盖层，当前打开且未保存的文档需要重新叠加。
+      await updateCurrent().catch(() => {});
+      return result;
     }).catch((error) => {
       failed.add(key);
       throw error;
