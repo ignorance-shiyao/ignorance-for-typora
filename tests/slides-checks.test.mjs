@@ -111,3 +111,18 @@ test("custom image origin allows only an exact HTTPS origin", async () => {
     "外链图片加载失败（img.example.com）");
   await assert.rejects(fetchPresentationImage(url, async () => ({ ok: true, url: "https://pbs.twimg.com/test.png" }), origin));
 });
+
+test("custom image origin normalizes setting edge cases", async () => {
+  const { customImageOrigin, presentationImageUrl } = await import("../advanced/ignorance.advanced/slides/remote-images.js");
+  for (const empty of [undefined, null, "", "   ", 42]) assert.equal(customImageOrigin(empty), null);
+  assert.equal(customImageOrigin("  https://IMG.Example.com/  "), "https://img.example.com");
+  assert.equal(customImageOrigin("https://img.example.com:8443"), "https://img.example.com:8443");
+  for (const invalid of ["img.example.com", "https://", "https://a@img.example.com", "https://img.example.com#x", "ftp://img.example.com", "https://img.example.com\\x"]) {
+    assert.equal(customImageOrigin(invalid), null, invalid);
+  }
+  // 清空自定义来源后，之前允许的域名立即被拒绝，内置来源不受影响
+  assert.equal(presentationImageUrl("https://img.example.com/a.png", ""), null);
+  assert.equal(presentationImageUrl("https://pbs.twimg.com/a.png", ""), "https://pbs.twimg.com/a.png");
+  // 非法设置不能放行任何非内置域名
+  assert.equal(presentationImageUrl("https://img.example.com/a.png", "img.example.com"), null);
+});
