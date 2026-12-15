@@ -33,10 +33,12 @@ export function registerDetailSnapshots(api, index, subscriptions, compute, isRe
       const detail = state.status === "ready"
         ? await compute(state.records, info.path, state)
         : { status: state.status, message: state.message };
+      if (disposed) return;
       if ((await api.document.info())?.path !== info.path) {
         invalidated = true;
         return;
       }
+      if (disposed) return;
       const now = Date.now();
       const serialized = JSON.stringify(detail);
       const key = lastContext;

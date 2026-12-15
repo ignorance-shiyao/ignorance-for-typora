@@ -83,3 +83,23 @@ test("weekly snapshots do not request an index before the sidebar announces dema
     for (const subscription of subscriptions) subscription.dispose();
   }
 });
+
+test("侧栏详情：计算进行中停用后不再写入存储", async () => {
+  const { registerDetailSnapshots } = await import("../packages/vault-core/details.js");
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let writes = 0;
+  const api = {
+    document: { info: async () => ({ path: "/示例/a.md" }), getBlocks: async () => [{ id: "b1" }] },
+    storage: { update: async () => { writes += 1; } },
+    ui: { toast() {} },
+  };
+  const index = { state: async () => ({ status: "ready", records: [] }), onChange: () => ({ dispose() {} }) };
+  const subscriptions = [];
+  registerDetailSnapshots(api, index, subscriptions, async () => { await gate; return {}; });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  for (const item of subscriptions) item.dispose();
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(writes, 0);
+});
