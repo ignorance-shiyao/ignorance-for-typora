@@ -343,3 +343,8 @@ test("任务表的文件、截止日期和优先级列不换行", async () => {
   const css = await readFile(new URL(WORKSPACE + "views/tasks.css", import.meta.url), "utf8");
   assert.match(css, /th, td:first-child, td:nth-child\(n \+ 3\) \{ white-space: nowrap; \}/);
 });
+
+test("窄侧栏里任务列保留最小宽度，不被其他列挤成逐字换行", async () => {
+  const css = await readFile(new URL(WORKSPACE + "views/tasks.css", import.meta.url), "utf8");
+  assert.match(css, /td:nth-child\(2\) \{[^}]*min-width: 8em;[^}]*overflow-wrap: break-word;[^}]*\}/);
+});
