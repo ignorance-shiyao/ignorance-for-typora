@@ -306,7 +306,7 @@ test("60 vs 61 notes: at 61 notes with 20 linked and 41 orphans, hidden orphans 
   assert.equal(h61.output.querySelector(".graph-detail h2").textContent, orphanButtons[0].textContent);
 });
 
-test("61 all-orphan notes: current note stays on canvas and remaining 60 orphans are listed in the dock", async () => {
+test("61 all-orphan notes: current note stays on canvas and the dock count matches the orphan toggle count", async () => {
   const nodes = Array.from({ length: 61 }, (_, i) => ({
     id: `孤立/o${i}.md`,
     name: `o${i}`,
@@ -326,7 +326,8 @@ test("61 all-orphan notes: current note stays on canvas and remaining 60 orphans
   assert.equal(h.output.querySelectorAll("circle.graph-node").length, 1);
   const dock = h.output.querySelector(".graph-dock");
   assert.equal(dock.hidden, false, "全孤立 61 篇时不能让其余 60 篇孤立笔记消失");
-  assert.match(dock.textContent, /孤立 · 60/);
+  assert.match(dock.textContent, /孤立 · 61/, "胶囊计数应与顶部孤立计数一致");
+  assert.equal(vm.runInContext("countRefs.orphans.textContent", h.sandbox), "61");
 });
 
 test("ellipse hull encloses every member node even on diagonal extremes", async () => {
@@ -487,4 +488,54 @@ test("README clearly distinguishes local graph computation from optional model s
   const firstParagraph = readmeText.split("\n\n")[1] ?? "";
   assert.ok(!/no network access/i.test(firstParagraph), "README 开头不应笼统写 no network access，需与后文可选模型整理区分");
   assert.match(readmeText, /可选|optional/i);
+});
+
+test("view prefs survive a host restart that wipes localStorage (A7)", async () => {
+  const nodes = [{ id: "项目/a.md", name: "a", path: "项目/a.md", group: "项目", x: 200, y: 200 }];
+  const info = { "项目/a.md": { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] } };
+  const h = createGraphHarness({ storage: makeSnapshot({ current: "项目/a.md", global: { nodes, edges: [] }, info }) });
+  await h.openDocument("ctx-1");
+  h.output.querySelector('button[aria-label="分组边界"]').click();
+  h.output.querySelector('button[aria-label="上下布局，点击切换"]').click();
+  await new Promise((r) => setTimeout(r, 0));
+
+  // Restart: extension storage persists, localStorage is empty.
+  const kept = Object.fromEntries(h.store);
+  const h2 = createGraphHarness({ storage: kept });
+  await h2.openDocument("ctx-1");
+  assert.ok(h2.output.querySelector(".graph-body.side"), "重启后应保持左右布局");
+  assert.ok(h2.output.querySelector('button[aria-label="分组边界"]'));
+  assert.equal(vm.runInContext("state.grouped", h2.sandbox), false, "重启后分组边界应保持关闭");
+});
+
+test("leaving fullscreen into stack layout drops the folder filter (A8)", async () => {
+  const nodes = [
+    { id: "项目/a.md", name: "a", path: "项目/a.md", group: "项目", x: 200, y: 200 },
+    { id: "其他/b.md", name: "b", path: "其他/b.md", group: "其他", x: 360, y: 200 },
+  ];
+  const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({ toolbar: true, storage: makeSnapshot({ current: "项目/a.md", global: { nodes, edges: [] }, info }) });
+  await h.openDocument("ctx-1");
+  await h.triggerFullsize(true);
+  vm.runInContext('toggleGroup("其他")', h.sandbox);
+  assert.equal(vm.runInContext("state.group", h.sandbox), "其他");
+  await h.triggerFullsize(false);
+  assert.equal(vm.runInContext("state.group", h.sandbox), undefined, "退出全屏回到上下布局后，目录过滤应被清除");
+});
+
+test("filter counts follow the folder filter (A8 counts)", async () => {
+  const nodes = [
+    { id: "项目/a.md", name: "a", path: "项目/a.md", group: "项目", x: 200, y: 200 },
+    { id: "项目/b.md", name: "b", path: "项目/b.md", group: "项目", x: 260, y: 200 },
+    { id: "其他/c.md", name: "c", path: "其他/c.md", group: "其他", x: 360, y: 200 },
+    { id: "其他/d.md", name: "d", path: "其他/d.md", group: "其他", x: 420, y: 200 },
+    { id: "其他/e.md", name: "e", path: "其他/e.md", group: "其他", x: 480, y: 200 },
+  ];
+  const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({ toolbar: true, storage: makeSnapshot({ current: "项目/a.md", global: { nodes, edges: [] }, info }) });
+  await h.openDocument("ctx-1");
+  await h.triggerFullsize(true);
+  assert.equal(vm.runInContext("countRefs.orphans.textContent", h.sandbox), "5");
+  vm.runInContext('toggleGroup("其他")', h.sandbox);
+  assert.equal(vm.runInContext("countRefs.orphans.textContent", h.sandbox), "3", "目录过滤后孤立计数应只统计该目录");
 });

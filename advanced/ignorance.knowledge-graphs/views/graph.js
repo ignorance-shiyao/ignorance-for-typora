@@ -13,17 +13,29 @@ const LABEL_GROUP_LIMIT = 20;
 const MAX_RADIUS = 14;
 const REGION_MIN_NODES = 8;
 const PREFS = "graph-view-prefs";
+function readPrefs(saved) {
+  return { layout: saved?.layout === "side" ? "side" : "stack", grouped: saved?.grouped !== false };
+}
 function loadPrefs() {
   try {
-    const saved = JSON.parse(localStorage.getItem(PREFS) ?? "{}");
-    return { layout: saved.layout === "side" ? "side" : "stack", grouped: saved.grouped !== false };
+    return readPrefs(JSON.parse(localStorage.getItem(PREFS) ?? "{}"));
   } catch {
-    return { layout: "stack", grouped: true };
+    return readPrefs();
   }
 }
+// The host can clear view localStorage on restart, so extension storage is the durable copy.
+let prefsTouched = false;
 function savePrefs() {
-  try { localStorage.setItem(PREFS, JSON.stringify({ layout: state.layout, grouped: state.grouped })); } catch { /* storage unavailable */ }
+  prefsTouched = true;
+  const prefs = { layout: state.layout, grouped: state.grouped };
+  try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch { /* storage unavailable */ }
+  void Promise.resolve(sdk.storage?.set(PREFS, prefs)).catch(() => {});
 }
+const prefsReady = Promise.resolve(sdk.storage?.get(PREFS)).then((saved) => {
+  if (!saved || prefsTouched) return;
+  Object.assign(state, readPrefs(saved));
+  if (data) build();
+}).catch(() => {});
 const state = { ...loadPrefs(), full: false, scope: "local", depth: 1, query: "", orphans: true, broken: true, parents: true, tasks: true, arrows: false, selected: undefined, group: undefined, dock: false, hover: undefined, view: undefined, refreshing: false, refreshError: "" };
 let currentContext;
 let shownSnapshot;
@@ -347,7 +359,18 @@ function sideGraph(full) {
 
 function orphanNotes(full) {
   const linked = linkedIds(full);
-  return full.nodes.filter((node) => !node.broken && !linked.has(node.id) && node.path !== data.current && (state.group === undefined || node.group === state.group));
+  return full.nodes.filter((node) => !node.broken && !linked.has(node.id) && (state.group === undefined || node.group === state.group));
+}
+
+// Keep the filter counts in step with the folder filter: its notes, plus broken links they point to.
+function groupScope(full) {
+  if (state.group === undefined) return full;
+  const members = new Set(full.nodes.filter((node) => !node.broken && node.group === state.group).map((node) => node.id));
+  const edges = full.edges.filter(({ source, target }) => members.has(source) || members.has(target));
+  const touched = new Set(edges.flatMap(({ source, target }) => [source, target]));
+  const nodes = full.nodes.filter((node) => members.has(node.id) || (node.broken && touched.has(node.id)));
+  const ids = new Set(nodes.map((node) => node.id));
+  return { nodes, edges: edges.filter(({ source, target }) => ids.has(source) && ids.has(target)) };
 }
 
 function drawCounts(graph, full) {
@@ -357,8 +380,9 @@ function drawCounts(graph, full) {
     return item;
   };
   countLine.replaceChildren(stat(control("i", { className: "swatch ink" }), graph.nodes.length, "节点"), stat(icon("link"), graph.edges.length, "链接"));
-  const open = full.nodes.filter((node) => infoMap[node.path]?.open).length;
-  const values = { orphans: noteStats(full)[2][2], broken: full.nodes.filter((node) => node.broken).length, tasks: open };
+  const scoped = groupScope(full);
+  const open = scoped.nodes.filter((node) => infoMap[node.path]?.open).length;
+  const values = { orphans: noteStats(scoped)[2][2], broken: scoped.nodes.filter((node) => node.broken).length, tasks: open };
   for (const [key, value] of Object.entries(values)) if (countRefs[key]) countRefs[key].textContent = String(value);
 }
 
@@ -842,6 +866,8 @@ function build() {
   left.append(stage, legendBox);
   const body = control("div", { className: `graph-body ${state.full ? "side" : state.layout}` });
   sideSignature = "";
+  // The folder filter is only visible and clearable in the side tree.
+  if (!state.full && state.layout !== "side") state.group = undefined;
   if (state.full || state.layout === "side") {
     sideBox = control("aside", { className: "graph-side" });
     body.append(sideBox, left, detailBox);
@@ -1101,6 +1127,6 @@ sdk.onDocument(({ blocks }) => {
   emptyTimer = setTimeout(() => {
     if (context === currentContext && shownSnapshot === "null") output.textContent = "保存笔记后显示图谱";
   }, 6000);
-  void readGraph().catch(() => {});
+  void prefsReady.then(readGraph).catch(() => {});
 });
 setInterval(() => { void readGraph().catch(() => {}); }, 1000);

@@ -48,9 +48,10 @@ function createFakeTypora({ files = {}, currentPath = null, currentMarkdown = ""
       remove: async (k) => { kv.delete(k); },
       update: async (k, fn) => { kv.set(k, fn(kv.get(k))); },
       files: {
-        list: async () => [...storageFiles.keys()],
+        list: async () => [...storageFiles].map(([path, v]) => ({ path, size: v.length, mtime: 0 })),
         readText: async (k) => storageFiles.get(k),
         write: async (k, v) => { storageFiles.set(k, v); },
+        delete: async (k) => { storageFiles.delete(k); },
       },
     },
     runtime: {
@@ -72,6 +73,7 @@ function createFakeTypora({ files = {}, currentPath = null, currentMarkdown = ""
     api,
     root,
     kv,
+    fileMap,
     storageFiles,
     commands,
     toasts,
@@ -187,4 +189,23 @@ test("Knowledge Graphs and Workspace manifests have no conflicting IDs, commands
   for (const id of kgViews) assert.ok(!wsViews.has(id), `侧栏视图 ID 冲突: ${id}`);
 
   assert.equal(kg.contributes?.fenceRenderers ?? undefined, undefined);
+});
+
+test("a note saved for the first time joins the graph without a document change event (C1 in host)", async () => {
+  const prevTypora = globalThis.typora;
+  const env = createFakeTypora({ files: { "/synthetic-vault/a.md": "# 甲" }, currentPath: "/synthetic-vault/a.md", currentMarkdown: "# 甲" });
+  globalThis.typora = env.api;
+  const ctx = { subscriptions: [] };
+  try {
+    activateGraph(ctx);
+    const key = await cacheFile(env.root);
+    await waitFor(() => env.storageFiles.has(key));
+    env.fileMap.set("/synthetic-vault/新建.md", "# 新建\n\n[[a]]");
+    env.setCurrent("/synthetic-vault/新建.md", "# 新建\n\n[[a]]");
+    // The host does not report edits in tabs opened after activation, so nothing is emitted here.
+    await waitFor(() => JSON.parse(env.storageFiles.get(key)).entries.some((e) => e.note.path === "新建.md"), 5000);
+  } finally {
+    ctx.subscriptions.forEach((s) => s.dispose());
+    globalThis.typora = prevTypora;
+  }
 });
