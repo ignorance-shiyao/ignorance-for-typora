@@ -5,6 +5,8 @@ import { calculateTable } from "../advanced/ignorance.advanced/format/table-form
 import { parseTable, renderTable, sortRows } from "../advanced/ignorance.advanced/format/table-tools.js";
 import { scanSlides } from "../advanced/ignorance.advanced/slides/checks.js";
 import { splitSlides } from "../advanced/ignorance.advanced/slides/core.js";
+import { parseChart } from "../advanced/ignorance.advanced/slides/chart-source.js";
+import { renderChartSvg } from "../advanced/ignorance.advanced/slides/charts.js";
 
 const warmups = 5;
 const runs = 30;
@@ -76,6 +78,10 @@ const warningCount = scanSlides(mixedSlides).length;
 if (mixedSlides.length !== 100 || warningCount !== 300) {
   throw new Error(`扫描样本失效：${mixedSlides.length} 页，${warningCount} 条检查结果`);
 }
+const chartRows = Array.from({ length: 12 }, (_, i) => `维度${i + 1}, ${(i * 37) % 50 + 5}, ${(i * 53) % 40 + 3}, ${(i * 29) % 30 + 1}`).join("\n");
+const chartSources = ["bar", "line", "area", "stacked", "pie", "donut", "scatter", "radar"].map((type) => `type: ${type}\nseries: 甲, 乙, 丙\n${chartRows}`);
+const chartTheme = { dark: false, accent: "#3b6fd8", foreground: "#222222", background: "#ffffff", border: "#dddddd" };
+cases.push(measure("图表解析与 SVG 绘制", "8 种类型 × 12 行 × 3 系列", () => chartSources.map((source) => renderChartSvg(parseChart(source), chartTheme))));
 cases.push(measure("演示检查扫描", "100 页 / 600 块 / 300 条检查结果", () => scanSlides(mixedSlides)));
 
 console.log(JSON.stringify({
