@@ -71,7 +71,7 @@ for (const [name, markdown, index, action, expected] of listCases) {
 }
 probe(3, "Tab 缩进转列表", "甲\n\t乙", textToList, "- 甲\n  - 乙");
 probe(3, "有限深度大纲", "- 甲\n  - 乙\n    - 丙", (input) => listOutline(input, 0, 2), "- 甲\n  - 乙");
-probe(3, "保留任务标记的标题", "- [x] 甲\n  - 乙", listToHeadings, "## [x] 甲\n### 乙");
+probe(3, "去掉任务标记的标题", "- [x] 甲\n  - 乙", listToHeadings, "## 甲\n### 乙");
 
 const dateCases = [
   ["周日的下周一", "下周一", "2026-11-22", "2026-11-23"],

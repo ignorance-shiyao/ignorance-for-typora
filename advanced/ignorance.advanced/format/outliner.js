@@ -203,7 +203,8 @@ export function listToHeadings(markdown, start, end) {
     let level = 2;
     for (let p = item.parent; p; p = p.parent) level++;
     if (level > 6) throw new Error("列表超过五层，无法转换为 Markdown 标题");
-    lines[item.row] = "#".repeat(level) + " " + item.content;
+    // A task box means nothing in a heading, so only a leading one is dropped.
+    lines[item.row] = "#".repeat(level) + " " + item.content.replace(/^\[[ xX]\][ \t]+/, "");
   }
   return lines.map((line, index) => line + endings[index]).join("");
 }

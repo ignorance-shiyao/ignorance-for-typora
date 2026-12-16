@@ -30,7 +30,7 @@ test("renumbers ordered siblings and protects code and document boundaries", () 
 
 test("converts indentation to list levels and list levels to headings", () => {
   assert.equal(textToList("甲\n    乙\n        丙"), "- 甲\n  - 乙\n    - 丙");
-  assert.equal(listToHeadings("- 甲\n  - [x] 乙\n    - 丙"), "## 甲\n### [x] 乙\n#### 丙");
+  assert.equal(listToHeadings("- 甲\n  - [x] 乙\n    - 丙"), "## 甲\n### 乙\n#### 丙");
 });
 
 test("list probes cover protected content, boundaries, and deep branches", async () => {
@@ -150,4 +150,9 @@ test("outline jump uses the live list item or refuses stale targets", async () =
     assert.equal(await revealOutlineTarget(target, new Map([["p2", block], ["i2", item]]), reveal), false);
   }
   assert.equal(calls.length, 1);
+});
+
+test("list to headings drops leading task boxes but keeps brackets inside the text", () => {
+  const md = "- [x] 完成项\n- [ ] 待办项\n  - [X] 大写完成\n- 普通 [x] 中间\n";
+  assert.equal(listToHeadings(md), "## 完成项\n## 待办项\n### 大写完成\n## 普通 [x] 中间\n");
 });
