@@ -49,6 +49,7 @@ let dockBox;
 let countRefs = {};
 let sideBox;
 let miniBox;
+let emptyBox;
 let sideSignature = "";
 let infoMap = {};
 let globalGraph;
@@ -318,12 +319,21 @@ function draw() {
   const taken = [];
   const labelSize = 12 * unit;
   candidates.sort((a, b) => b.rank - a.rank || b.degree - a.degree);
+  const clash = (box) => taken.some((other) => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top);
   for (const { node, r, dimmed, strong } of candidates) {
-    const x = node.x + r + 3 * unit;
-    const box = { left: x, right: x + textUnits(node.name) * labelSize + 10 * unit, top: node.y - labelSize * 0.7, bottom: node.y + labelSize * 0.7 };
-    if (taken.some((other) => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top)) continue;
-    taken.push(box);
-    labelLayer.append(pill(x, node.y, node.name, labelSize, unit, dimmed ? "graph-dim" : "", { strong }));
+    // Try right, left, above and below before giving the label up.
+    const width = textUnits(node.name) * labelSize + 10 * unit;
+    const gap = r + 3 * unit;
+    const spots = [
+      { x: node.x + gap, y: node.y },
+      { x: node.x - gap - width, y: node.y },
+      { x: node.x - width / 2, y: node.y - gap - labelSize },
+      { x: node.x - width / 2, y: node.y + gap + labelSize },
+    ];
+    const spot = spots.find(({ x, y }) => !clash({ left: x, right: x + width, top: y - labelSize * 0.7, bottom: y + labelSize * 0.7 }));
+    if (!spot) continue;
+    taken.push({ left: spot.x, right: spot.x + width, top: spot.y - labelSize * 0.7, bottom: spot.y + labelSize * 0.7 });
+    labelLayer.append(pill(spot.x, spot.y, node.name, labelSize, unit, dimmed ? "graph-dim" : "", { strong }));
   }
   svg.append(nodeLayer);
   if (state.grouped && dense) drawRegions(graph, groups, unit);
@@ -333,6 +343,7 @@ function draw() {
   drawDock(full, groups);
   drawLegend(graph, groups);
   drawMini(graph, size, groups);
+  if (emptyBox) emptyBox.hidden = graph.nodes.length > 0;
   drawSide(sideGraph(full), full, groups);
 }
 
@@ -341,6 +352,10 @@ function drawMini(graph, size, groups) {
   const dot = Math.max(size.width, size.height) / 55;
   miniBox.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
   miniBox.replaceChildren();
+  // The minimap only helps when part of the graph is out of view; otherwise it just covers nodes.
+  const { x: vx, y: vy, width: vw, height: vh } = state.view;
+  const whole = vx <= 0 && vy <= 0 && vx + vw >= size.width && vy + vh >= size.height;
+  miniBox.classList.toggle("off", whole || graph.nodes.length === 0);
   for (const node of graph.nodes) miniBox.append(make("circle", { class: `mini-dot ${node.broken ? "broken" : `g${groups.get(node.group) ?? 0}`}`, cx: node.x, cy: node.y, r: dot }));
   const { x, y, width, height } = state.view;
   miniBox.append(make("rect", { class: "mini-view", x, y, width, height }));
@@ -858,7 +873,11 @@ function build() {
   fitButton.addEventListener("click", () => { state.view = undefined; draw(); });
   zoom.append(fitButton);
   dockBox = control("div", { className: "graph-dock" });
-  stage.append(svg, zoom, dockBox);
+  emptyBox = control("div", { className: "graph-empty", title: "没有可显示的笔记", hidden: true });
+  emptyBox.setAttribute("role", "img");
+  emptyBox.setAttribute("aria-label", "没有可显示的笔记");
+  emptyBox.append(icon("orphan"));
+  stage.append(svg, zoom, dockBox, emptyBox);
   miniBox = make("svg", { class: "graph-mini graph-scope", "aria-label": "缩略图" });
   stage.append(miniBox);
   bindMini();

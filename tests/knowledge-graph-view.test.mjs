@@ -539,3 +539,41 @@ test("filter counts follow the folder filter (A8 counts)", async () => {
   vm.runInContext('toggleGroup("其他")', h.sandbox);
   assert.equal(vm.runInContext("countRefs.orphans.textContent", h.sandbox), "3", "目录过滤后孤立计数应只统计该目录");
 });
+
+const blankInfo = (nodes) => Object.fromEntries(nodes.filter((n) => n.path).map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+
+test("a label that collides on the right moves to another side instead of disappearing (A13 broken label)", async () => {
+  const nodes = [
+    { id: "项目/a.md", name: "很长的当前笔记名称", path: "项目/a.md", group: "项目", x: 200, y: 200 },
+    { id: "broken:不存在的笔记", name: "不存在的笔记", broken: true, x: 230, y: 200 },
+  ];
+  const edges = [{ source: "项目/a.md", target: "broken:不存在的笔记", kind: "link" }];
+  const h = createGraphHarness({ storage: makeSnapshot({ current: "项目/a.md", global: { nodes, edges }, info: blankInfo(nodes), local1: { nodes, edges } }) });
+  await h.openDocument("ctx-1");
+  const labels = h.output.querySelectorAll("svg.graph-canvas text.graph-label").map((t) => t.textContent);
+  assert.ok(labels.includes("很长的当前笔记名称"));
+  assert.ok(labels.includes("不存在的笔记"), "断链节点标签应换位显示而不是被隐藏");
+});
+
+test("the minimap stays hidden while the whole graph is in view and appears after zooming in (A13 minimap)", async () => {
+  const nodes = [
+    { id: "项目/a.md", name: "a", path: "项目/a.md", group: "项目", x: 100, y: 100 },
+    { id: "项目/b.md", name: "b", path: "项目/b.md", group: "项目", x: 400, y: 300 },
+  ];
+  const edges = [{ source: "项目/a.md", target: "项目/b.md", kind: "link" }];
+  const h = createGraphHarness({ storage: makeSnapshot({ current: "项目/a.md", global: { nodes, edges }, info: blankInfo(nodes) }) });
+  await h.openDocument("ctx-1");
+  const mini = () => h.output.querySelector("svg.graph-mini");
+  assert.ok(mini().classList.contains("off"), "整图可见时不显示缩略图");
+  h.output.querySelector('button[aria-label="放大"]').click();
+  assert.ok(!mini().classList.contains("off"), "放大后显示缩略图");
+});
+
+test("an empty graph shows an empty-state glyph (A4)", async () => {
+  const h = createGraphHarness({ storage: makeSnapshot({ current: "a.md", global: { nodes: [], edges: [] }, local1: { nodes: [], edges: [] }, info: {} }) });
+  await h.openDocument("ctx-1");
+  const empty = h.output.querySelector(".graph-empty");
+  assert.ok(empty, "应有空状态");
+  assert.equal(empty.hidden, false);
+  assert.equal(empty.getAttribute("aria-label"), "没有可显示的笔记");
+});

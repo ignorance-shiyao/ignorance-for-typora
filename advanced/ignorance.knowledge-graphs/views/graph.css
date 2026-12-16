@@ -115,6 +115,10 @@
   .graph-body.side { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "tree" "detail"; }
 }
 .graph-mini { position: absolute; right: 8px; bottom: 8px; width: 28%; max-width: 150px; height: auto; max-height: 28%; background: var(--typora-background); border: 1px solid var(--typora-border); border-radius: 8px; opacity: .92; cursor: crosshair; touch-action: none; }
+.graph-mini.off { display: none; }
+.graph-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--typora-foreground); opacity: .35; pointer-events: none; }
+.graph-empty[hidden] { display: none; }
+.graph-empty .graph-ic { width: 40px; height: 40px; }
 .mini-dot { fill: var(--typora-foreground); fill-opacity: .9; }
 .mini-dot.broken { fill-opacity: .35; }
 .mini-view { fill: var(--typora-accent); fill-opacity: .12; stroke: none; }
