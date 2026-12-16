@@ -1,7 +1,7 @@
 {
   "id": "ignorance.advanced",
   "name": "Ignorance Advanced",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "当前文档编辑与演示扩展：Markdown 整理与中英文空格、表格排序与公式计算、列表大纲、自然语言日期、行内徽章与彩色高亮、图表索引侧栏，以及演示模式（内置基础图表与部分 Mermaid 图）。",
   "author": "ignorance-shiyao",
   "repository": "https://github.com/ignorance-shiyao/ignorance-for-typora",
