@@ -107,6 +107,45 @@ test("unbalanced subgraphs, edges to a subgraph and overlapping layouts fail rea
 });
 
 test("an unknown chart type draws bars, as the official Charts extension does", () => {
-  assert.equal(parseChart("type: radar\nA, 1\nB, 2").series[0].type, "bar");
+  assert.equal(parseChart("type: funnel\nA, 1\nB, 2").series[0].type, "bar");
   assert.equal(parseChart("A, 1").series[0].type, "bar");
+});
+
+test("extra chart types parse into the matching option", () => {
+  const area = parseChart("type: area\nA, 1\nB, 2");
+  assert.deepEqual([area.series[0].type, Boolean(area.series[0].areaStyle)], ["line", true]);
+  const stacked = parseChart("type: Stacked\nA, 1, 2\nB, 3, 4");
+  assert.deepEqual(stacked.series.map((s) => [s.type, s.stack]), [["bar", "total"], ["bar", "total"]]);
+  assert.deepEqual(parseChart("type: donut\n甲, 3").series[0].radius, ["50%", "75%"]);
+  const scatter = parseChart("type: scatter\np1, 1, 2\np2, 3, 4");
+  assert.deepEqual(scatter.series[0].data, [{ name: "p1", value: [1, 2] }, { name: "p2", value: [3, 4] }]);
+  assert.throws(() => parseChart("type: scatter\np1, 1"), /散点图/);
+  const radar = parseChart("type: radar\nseries: 甲, 乙\n速度, 3, 5\n力量, 4, 2\n耐力, 5, 1");
+  assert.deepEqual(radar.radar.indicator.map((i) => i.name), ["速度", "力量", "耐力"]);
+  assert.deepEqual(radar.series[0].data, [{ name: "甲", value: [3, 4, 5] }, { name: "乙", value: [5, 2, 1] }]);
+  assert.throws(() => parseChart("type: radar\nA, 1\nB, 2"), /雷达图/);
+});
+
+test("stacked bars sum per category and share one slot", () => {
+  const svg = parse(renderChartSvg(parseChart("type: stacked\nA, 1, 2\nB, 3, 4"), light));
+  assert.equal((svg.match(/<path d="[^"]*" fill="#[0-9a-f]{6}"\/>/gi) || []).length, 4);
+  assert.match(svg, />8<\/text>/); // axis reaches the stacked total 7
+});
+
+test("scatter draws one dot per point on numeric axes", () => {
+  const svg = parse(renderChartSvg(parseChart("type: scatter\np1, 1, 2\np2, 3, 4\np3, 10, 1"), light));
+  assert.equal((svg.match(/<circle[^>]*fill-opacity="0.85"/g) || []).length, 3);
+  assert.match(svg, />10<\/text>/);
+});
+
+test("radar draws a polygon per series and a spoke per indicator", () => {
+  const svg = parse(renderChartSvg(parseChart("type: radar\nseries: 甲, 乙\n速度, 3, 5\n力量, 4, 2\n耐力, 5, 1"), light));
+  assert.equal((svg.match(/<polygon[^>]*fill-opacity="0.18"/g) || []).length, 2);
+  assert.equal((svg.match(/<line[^>]*data-spoke/g) || []).length, 3);
+  assert.match(svg, />耐力<\/text>/);
+});
+
+test("area and donut render through existing line and pie paths", () => {
+  assert.match(renderChartSvg(parseChart("type: area\nA, 1\nB, 2"), light), /fill-opacity="0.14"/);
+  assert.match(renderChartSvg(parseChart("type: donut\n甲, 3\n乙, 1"), light), /甲 75%/);
 });
