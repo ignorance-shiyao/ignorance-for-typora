@@ -1,0 +1,2 @@
+# vendor 文件须与上游逐字节一致（哈希登记在 .typora/vendor.json），不做空白检查
+vendor/** -whitespace
