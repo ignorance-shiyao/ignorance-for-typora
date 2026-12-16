@@ -284,3 +284,38 @@ test("读取索引时核对文件列表：删除文件、放弃新笔记和关�
   assert.deepEqual(state.records.map((note) => note.path), ["甲.md"]);
   assert.equal(state.records[0].body, "已保存");
 });
+
+test("文件列表核对：间隔内不重复读取，读取失败时保留索引", async () => {
+  const { createIndex } = await import("../packages/vault-core/controller.js");
+  const disk = new Map([["/库/甲.md", "甲"], ["/库/乙.md", "乙"]]);
+  const meta = new Map();
+  const files = new Map();
+  let listCalls = 0;
+  let failList = false;
+  const api = {
+    settings: { get: () => "" },
+    ui: { toast: async () => {} },
+    runtime: { lock: async (key, task) => task() },
+    storage: {
+      get: async (key) => meta.get(key), set: async (key, value) => { meta.set(key, value); },
+      files: { readText: async (key) => files.get(key), write: async (key, value) => { files.set(key, value); } },
+    },
+    workspace: {
+      folders: async () => ["/库"],
+      listFiles: async () => { listCalls += 1; if (failList) throw new Error("宿主拒绝"); return [...disk.keys()]; },
+      readFile: async (file) => disk.get(file),
+    },
+    document: { info: async () => undefined },
+    editor: { getMarkdown: async () => "" },
+  };
+  const throttled = createIndex(api);
+  await throttled.rebuild();
+  await throttled.state();
+  const calls = listCalls;
+  await throttled.state();
+  assert.equal(listCalls, calls, "5 秒内不再调用 listFiles");
+  const eager = createIndex(api, undefined, { reconcileInterval: 0 });
+  failList = true;
+  disk.delete("/库/乙.md");
+  assert.equal((await eager.state()).records.length, 2, "读取失败时不删记录");
+});
