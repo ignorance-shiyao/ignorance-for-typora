@@ -5,6 +5,18 @@
 //   title: Optional title
 //   series: Name A, Name B        (optional, one name per value column)
 //   label, value[, value2 ...]
+export const CHART_TYPES = ["bar", "line", "pie"];
+
+// The `type:` value as written (last one wins, like parseChart), or "" when absent.
+export function requestedChartType(source) {
+  let type = "";
+  for (const raw of String(source).split("\n")) {
+    const match = /^type\s*:\s*(.*)$/i.exec(raw.trim());
+    if (match) type = match[1].trim();
+  }
+  return type;
+}
+
 export function parseChart(source) {
   const meta = { type: "bar", title: "", series: "" };
   const rows = [];

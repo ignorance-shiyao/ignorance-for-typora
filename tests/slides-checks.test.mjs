@@ -126,3 +126,11 @@ test("custom image origin normalizes setting edge cases", async () => {
   // 非法设置不能放行任何非内置域名
   assert.equal(presentationImageUrl("https://img.example.com/a.png", "img.example.com"), null);
 });
+
+test("warns about unsupported chart types but keeps case-insensitive known types silent", () => {
+  const fence = (id, type) => block("fences", id, `type: ${type}\n甲, 1`, { lang: "chart" });
+  const checks = scanSlides([slide([fence("radar", "radar"), fence("line", "Line"), fence("pie", "PIE"), fence("bar", "bar")])]);
+  assert.deepEqual(checks.map(({ kind, blockId, severity, message }) => [kind, blockId, severity, message]), [
+    ["chart", "radar", "warning", "不支持的图表类型「radar」，已按柱状图显示"],
+  ]);
+});

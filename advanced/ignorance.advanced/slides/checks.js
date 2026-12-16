@@ -1,6 +1,6 @@
 import { presentationImageUrl } from "./remote-images.js";
 import { headingText, parseInline, safeUrl } from "./core.js";
-import { parseChart } from "./chart-source.js";
+import { CHART_TYPES, parseChart, requestedChartType } from "./chart-source.js";
 import { mermaidKind } from "./diagrams.js";
 
 const INLINE_BLOCKS = new Set(["heading", "paragraph", "table_cell"]);
@@ -52,6 +52,8 @@ export function scanSlides(slides, imageResults = new Map(), customOrigin) {
           if (lang === "chart") {
             try {
               parseChart(text);
+              const type = requestedChartType(text);
+              if (type && !CHART_TYPES.includes(type.toLowerCase())) add(node.id, "chart", "warning", `不支持的图表类型「${type}」，已按柱状图显示`);
             } catch (error) {
               add(node.id, "chart", "error", `图表格式错误：${error.message}`);
             }
