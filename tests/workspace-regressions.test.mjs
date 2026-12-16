@@ -319,3 +319,27 @@ test("文件列表核对：间隔内不重复读取，读取失败时保留索�
   disk.delete("/库/乙.md");
   assert.equal((await eager.state()).records.length, 2, "读取失败时不删记录");
 });
+
+test("任务表的任务文字不重复截止日期和优先级标记", async () => {
+  const { parseVaultNote } = await import("../advanced/ignorance.workspace/core/parse.js");
+  const { parseTaskQuery, runTasks } = await import("../advanced/ignorance.workspace/index/tasks.js");
+  const note = parseVaultNote("甲.md", "- [ ] 核对 📅 2026-12-17 ⏫\n- [ ] 补写 due:2026-12-20\n");
+  const rows = runTasks(parseTaskQuery("status: open"), [note], "2026-12-16").groups.flatMap((group) => group.rows);
+  assert.deepEqual(rows.map((row) => row.cells[1]), ["待完成 核对", "待完成 补写"]);
+  assert.equal(rows[0].cells[2], "2026-12-17");
+});
+
+test("表格查询未列出文件时自动在首列加上文件", async () => {
+  const { parseVaultNote } = await import("../advanced/ignorance.workspace/core/parse.js");
+  const { parseQuery, runQuery } = await import("../advanced/ignorance.workspace/index/query.js");
+  const note = parseVaultNote("项目/甲.md", "---\nstatus: 进行中\n---\n");
+  const result = runQuery(parseQuery("fields: status"), [note], "2026-12-16");
+  assert.deepEqual(result.columns, ["文件", "status"]);
+  assert.deepEqual(result.groups[0].rows[0].cells, ["甲", "进行中"]);
+  assert.deepEqual(runQuery(parseQuery("fields: status, 文件"), [note], "2026-12-16").columns, ["status", "文件"]);
+});
+
+test("任务表的文件、截止日期和优先级列不换行", async () => {
+  const css = await readFile(new URL(WORKSPACE + "views/tasks.css", import.meta.url), "utf8");
+  assert.match(css, /th, td:first-child, td:nth-child\(n \+ 3\) \{ white-space: nowrap; \}/);
+});

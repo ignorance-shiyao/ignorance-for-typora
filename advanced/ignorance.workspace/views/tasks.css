@@ -10,6 +10,7 @@ h3 { font-size: 1em; margin: 0 0 4px; }
 p { margin: 0; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; border-bottom: 1px solid var(--typora-border); padding: 5px 8px; overflow-wrap: anywhere; }
+th, td:first-child, td:nth-child(n + 3) { white-space: nowrap; }
 button {
   color: var(--typora-accent);
   background: transparent;

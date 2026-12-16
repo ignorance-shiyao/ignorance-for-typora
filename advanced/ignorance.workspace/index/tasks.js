@@ -3,6 +3,11 @@ import { calendarDate, compareValue, dayOffset, localToday, parseSource, queryEr
 const priorities = { high: 0, medium: 1, low: 2 };
 const priorityLabels = { high: "高", medium: "中", low: "低" };
 
+// 截止日期和优先级已有单独的列，任务文字里去掉对应标记。
+function taskLabel(text) {
+  return text.replace(/(?:📅|\bdue:)\s*\d{4}-\d{2}-\d{2}/giu, "").replace(/[⏫🔼🔽]/gu, "").replace(/\s+/g, " ").trim();
+}
+
 function choice(options, key, values, fallback) {
   const option = options.get(key);
   if (!option) return fallback;
@@ -72,7 +77,7 @@ export function runTasks(query, notes, today = localToday()) {
       : query.group === "priority" ? priority || "无优先级" : "";
     if (!groups.has(label)) groups.set(label, []);
     groups.get(label).push({ path: note.path, cells: [
-      note.name, `${task.completed ? "已完成" : "待完成"} ${task.text}`.trimEnd(), due ?? "", priority,
+      note.name, `${task.completed ? "已完成" : "待完成"} ${taskLabel(task.text)}`.trimEnd(), due ?? "", priority,
     ] });
   }
   return { view: "table", columns: ["文件", "任务", "截止日期", "优先级"], count: rows.length,

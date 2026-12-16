@@ -239,10 +239,12 @@ export function runQuery(query, records, today = localToday()) {
   }
   const groups = new Map();
   const selected = matched.slice(0, query.limit);
+  // 表格没有列出文件时补在首列，否则看不出每行对应哪篇笔记。
+  const columns = query.view === "table" && !query.columns.includes("文件") ? ["文件", ...query.columns] : query.columns;
   for (const record of selected) {
     const label = query.group ? displayValue(propertyOf(record, query.group)) || "未分组" : "";
     if (!groups.has(label)) groups.set(label, []);
-    groups.get(label).push({ path: record.path, cells: query.columns.map((column) => displayValue(propertyOf(record, column))) });
+    groups.get(label).push({ path: record.path, cells: columns.map((column) => displayValue(propertyOf(record, column))) });
   }
-  return { view: query.view, columns: query.columns, count: selected.length, groups: Array.from(groups, ([label, rows]) => ({ label, rows })) };
+  return { view: query.view, columns, count: selected.length, groups: Array.from(groups, ([label, rows]) => ({ label, rows })) };
 }
