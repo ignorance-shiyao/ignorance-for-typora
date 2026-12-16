@@ -1,5 +1,6 @@
 // 三类索引边界探针：切换工作区、放弃未保存草稿、删除文件。
 // 用内存中的合成工作区模拟 Typora API，只验证 vault-core 的索引逻辑，不代表 Typora 宿主表现。
+// 文件列表核对间隔设为 0，实际插件按 5 秒间隔核对。
 // 用法：node scripts/probe-index-boundaries.mjs [日志路径]
 import { writeFile } from "node:fs/promises";
 import { createIndex } from "../packages/vault-core/controller.js";
@@ -66,7 +67,7 @@ function record(boundary, step, actual, expected) {
   const host = fakeHost();
   host.disk.set("/合成/A/甲.md", "# 甲\nA 库内容");
   host.disk.set("/合成/B/乙.md", "# 乙\nB 库内容");
-  const index = createIndex(host.api);
+  const index = createIndex(host.api, undefined, { reconcileInterval: 0 });
   await index.rebuild();
   record("切换工作区", "A 库", paths(await ready(index)), ["甲.md"]);
   host.root = "/合成/B";
@@ -83,7 +84,7 @@ function record(boundary, step, actual, expected) {
 {
   const host = fakeHost();
   host.disk.set("/合成/A/甲.md", "已保存");
-  const index = createIndex(host.api);
+  const index = createIndex(host.api, undefined, { reconcileInterval: 0 });
   await index.rebuild();
   host.docPath = "/合成/A/甲.md";
   host.editorText = "草稿内容";
@@ -115,7 +116,7 @@ function record(boundary, step, actual, expected) {
   const host = fakeHost();
   host.disk.set("/合成/A/甲.md", "甲");
   host.disk.set("/合成/A/乙.md", "乙");
-  const index = createIndex(host.api);
+  const index = createIndex(host.api, undefined, { reconcileInterval: 0 });
   await index.rebuild();
   host.disk.delete("/合成/A/乙.md");
   record("删除文件", "删除后（未重建）", paths(await ready(index)), ["甲.md"]);

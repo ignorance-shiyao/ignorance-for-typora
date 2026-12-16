@@ -251,3 +251,36 @@ test("重建索引不保留已放弃的草稿内容", async () => {
   assert.equal(rebuilt.entries[0].live, undefined);
   assert.equal(rebuilt.reused, 1);
 });
+
+test("读取索引时核对文件列表：删除文件、放弃新笔记和关闭未保存草稿不残留", async () => {
+  const { createIndex } = await import("../packages/vault-core/controller.js");
+  const disk = new Map([["/库/甲.md", "已保存"], ["/库/乙.md", "乙"]]);
+  const meta = new Map();
+  const files = new Map();
+  let doc;
+  let editor = "";
+  const api = {
+    settings: { get: () => "" },
+    ui: { toast: async () => {} },
+    runtime: { lock: async (key, task) => task() },
+    storage: {
+      get: async (key) => meta.get(key), set: async (key, value) => { meta.set(key, value); },
+      files: { readText: async (key) => files.get(key), write: async (key, value) => { files.set(key, value); } },
+    },
+    workspace: { folders: async () => ["/库"], listFiles: async () => [...disk.keys()], readFile: async (file) => disk.get(file) },
+    document: { info: async () => (doc ? { path: doc } : undefined) },
+    editor: { getMarkdown: async () => editor },
+  };
+  const index = createIndex(api, undefined, { reconcileInterval: 0 });
+  await index.rebuild();
+  doc = "/库/甲.md"; editor = "草稿";
+  await index.updateCurrent();
+  doc = "/库/新建.md"; editor = "新笔记";
+  await index.updateCurrent();
+  assert.equal((await index.state()).records.length, 3, "打开中的未保存新笔记保留");
+  doc = undefined;
+  disk.delete("/库/乙.md");
+  const state = await index.state();
+  assert.deepEqual(state.records.map((note) => note.path), ["甲.md"]);
+  assert.equal(state.records[0].body, "已保存");
+});

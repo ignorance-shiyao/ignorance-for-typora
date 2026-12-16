@@ -2,7 +2,7 @@ import { parseVaultNote } from "./parse.js";
 import { contentHash, excludedPath, relativePath, scanNotes } from "./scan.js";
 import { cacheFile, loadIndex, saveIndex } from "./store.js";
 
-export function createIndex(api, fields) {
+export function createIndex(api, fields, { reconcileInterval = 5000 } = {}) {
   const fieldKey = fields ? [...new Set(fields)].sort().join(",") : undefined;
   const inFlight = new Map();
   const memory = new Map();
@@ -10,6 +10,7 @@ export function createIndex(api, fields) {
   const listeners = new Set();
   const failed = new Set();
   const recordLists = new WeakMap();
+  const reconciled = new Map();
 
   function exclusions() {
     return String(api.settings.get("excludeFolders") ?? "").split(/[,，\n]/);
@@ -96,19 +97,64 @@ export function createIndex(api, fields) {
     return pending;
   }
 
+  // Typora 不提供工作区文件事件：读取时按间隔核对文件列表，去掉已删除的文件、
+  // 已放弃的未保存新笔记，以及不是当前文档的草稿覆盖层。
+  async function reconcile(root, key, existing) {
+    const now = Date.now();
+    if (now - (reconciled.get(key) ?? -Infinity) < reconcileInterval) return existing;
+    reconciled.set(key, now);
+    let listed;
+    let current;
+    try {
+      listed = new Set((await api.workspace.listFiles(root)).map((file) => relativePath(root, file)));
+      const info = await api.document.info();
+      current = info?.path ? relativePath(root, info.path) : null;
+    } catch {
+      return existing;
+    }
+    let result = existing;
+    await api.runtime.lock(key, async () => {
+      const latest = await readSnapshot(key);
+      if (!latest || latest.fieldKey !== fieldKey) return;
+      let changed = false;
+      const entries = [];
+      for (const entry of latest.entries) {
+        const path = entry.note.path;
+        if (path === current) { entries.push(entry); continue; }
+        if (!listed.has(path)) { changed = true; continue; }
+        if (entry.live) {
+          const { live, liveHash, ...rest } = entry;
+          entries.push(rest);
+          changed = true;
+        } else entries.push(entry);
+      }
+      result = latest;
+      if (!changed) return;
+      result = { ...latest, entries, revision: globalThis.crypto.randomUUID() };
+      try {
+        await writeSnapshot(key, result);
+      } catch (error) {
+        await api.ui.toast(`索引缓存未写入：${error.message}`);
+      }
+    });
+    if (result !== existing && result.revision !== existing.revision) notify();
+    return result;
+  }
+
   async function state({ start = true } = {}) {
     const root = (await api.workspace.folders())[0];
     if (!root) return { status: "no-workspace", records: [] };
     const key = await cacheFile(root);
     if (inFlight.has(key)) return { status: "indexing", records: [] };
     // An unreadable cache can be reconstructed from the workspace.
-    const existing = await readSnapshot(key).catch(() => undefined);
+    let existing = await readSnapshot(key).catch(() => undefined);
     if (!existing || existing.fieldKey !== fieldKey || JSON.stringify(existing.excluded) !== JSON.stringify(exclusions())) {
       if (!start) return { status: "idle", records: [] };
       if (failed.has(key)) return { status: "error", records: [], message: "工作区索引失败，请执行「重建索引」" };
       void rebuild({ announce: !existing }).catch((error) => api.ui.toast(`无法建立索引：${error.message}`));
       return { status: "indexing", records: [] };
     }
+    existing = await reconcile(root, key, existing);
     let records = recordLists.get(existing);
     if (!records) {
       records = existing.entries.map(({ note, live }) => live ?? note);
