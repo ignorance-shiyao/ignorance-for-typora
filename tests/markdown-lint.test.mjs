@@ -128,7 +128,7 @@ test("advanced manifest and worker register all four merged feature sets without
 
   const commandIds = manifest.contributes.commands.map((c) => c.id);
   assert.equal(new Set(commandIds).size, commandIds.length, "command ids must be unique");
-  assert.equal(commandIds.length, 17);
+  assert.equal(commandIds.length, 18);
 
   for (const kb of manifest.contributes.keyBindings) {
     assert.ok(commandIds.includes(kb.command), `keyBinding command missing: ${kb.command}`);
