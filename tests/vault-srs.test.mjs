@@ -1,7 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseVaultNote } from "../advanced/ignorance.workspace/core/parse.js";
-import { buildCards, noteCards, reviewQueue, recordRating, scheduleCard } from "../advanced/ignorance.workspace/index/review.js";
+import {
+  buildCards,
+  deleteOrphanRecord,
+  linkOrphanRecord,
+  noteCards,
+  reconcileReviewRecords,
+  recordRating,
+  reviewQueue,
+  scheduleCard,
+} from "../advanced/ignorance.workspace/index/review.js";
 
 test("recognizes three card formats and distinguishes matching questions by path", async () => {
   const source = "要点 :: 答案\n\n为何？\n?\n因为甲\n还有乙\n\n核对 ==答案== #flashcard\n\n```md\n伪造 :: 忽略\n```";
@@ -48,4 +57,87 @@ test("同题不同答案提示冲突，保留原卡片 ID", async () => {
   assert.equal(card.answer, "甲");
   assert.equal(others.length, 0);
   assert.equal(original.answerConflict, undefined);
+});
+
+test("0.3.0：笔记移动与改名后按内容指纹自动找回复习进度", async () => {
+  const day = "2026-12-01";
+  const [orig] = await buildCards([parseVaultNote("旧目录/原名.md", "什么是 SM-2？ :: 间隔重复算法")]);
+  assert.ok(orig.fingerprint, "卡片应生成内容指纹");
+  const rated = recordRating({}, orig.id, 0, 4, day, {
+    path: orig.path,
+    fingerprint: orig.fingerprint,
+    prompt: orig.question,
+  });
+  assert.equal(rated.records[orig.id].path, "旧目录/原名.md");
+  assert.equal(rated.records[orig.id].fingerprint, orig.fingerprint);
+
+  // 1. 移动到新目录
+  const [moved] = await buildCards([parseVaultNote("新目录/原名.md", "什么是 SM-2？ :: 间隔重复算法")]);
+  assert.notEqual(moved.id, orig.id);
+  const afterMove = reconcileReviewRecords([moved], rated.records);
+  assert.equal(afterMove.changed, true);
+  assert.equal(afterMove.recovered.length, 1);
+  assert.equal(afterMove.orphans.length, 0);
+  assert.equal(afterMove.records[moved.id].interval, 1);
+  assert.equal(afterMove.records[moved.id].path, "新目录/原名.md");
+  assert.equal(afterMove.records[orig.id], undefined);
+
+  // 2. 改名
+  const [renamed] = await buildCards([parseVaultNote("新目录/改名后.md", "什么是 SM-2？ :: 间隔重复算法")]);
+  const afterRename = reconcileReviewRecords([renamed], afterMove.records);
+  assert.equal(afterRename.recovered.length, 1);
+  assert.equal(afterRename.records[renamed.id].interval, 1);
+  assert.equal(afterRename.records[renamed.id].path, "新目录/改名后.md");
+});
+
+test("0.3.0：同题多张候选不自动猜，列出候选供手动关联；移动同时改内容保留为失联排期", async () => {
+  const day = "2026-12-01";
+  const [orig] = await buildCards([parseVaultNote("学习/甲.md", "核心原则 :: 最小权限")]);
+  const rated = recordRating({}, orig.id, 0, 4, day, {
+    path: orig.path,
+    fingerprint: orig.fingerprint,
+    prompt: orig.question,
+  });
+
+  // 3. 同题多张：新目录里出现两张完全相同内容的未排期卡片
+  const dupCards = await buildCards([
+    parseVaultNote("归档/副本1.md", "核心原则 :: 最小权限"),
+    parseVaultNote("归档/副本2.md", "核心原则 :: 最小权限"),
+  ]);
+  const ambiguous = reconcileReviewRecords(dupCards, rated.records);
+  assert.equal(ambiguous.recovered.length, 0, "多候选时不得自动迁移");
+  assert.equal(ambiguous.orphans.length, 1);
+  assert.equal(ambiguous.orphans[0].candidates.length, 2);
+  assert.ok(ambiguous.records[orig.id], "原排期必须保留");
+
+  // 手动关联到第 2 张候选
+  const linked = linkOrphanRecord(ambiguous.records, orig.id, dupCards[1]);
+  assert.equal(linked[orig.id], undefined);
+  assert.equal(linked[dupCards[1].id].path, "归档/副本2.md");
+  assert.equal(linked[dupCards[1].id].interval, 1);
+
+  // 4. 移动同时改内容：指纹不匹配，继续保留为失联排期，不自动删除
+  const [edited] = await buildCards([parseVaultNote("其他/乙.md", "核心原则 :: 最小权限与审计")]);
+  const unmatched = reconcileReviewRecords([edited], rated.records);
+  assert.equal(unmatched.recovered.length, 0);
+  assert.equal(unmatched.orphans.length, 1);
+  assert.equal(unmatched.orphans[0].candidates.length, 0);
+  assert.ok(unmatched.records[orig.id]);
+
+  // 确认后手动删除失联排期
+  const afterDelete = deleteOrphanRecord(unmatched.records, orig.id);
+  assert.equal(afterDelete[orig.id], undefined);
+});
+
+test("0.3.0：索引不完整时跳过自动找回，避免误判候选唯一性", async () => {
+  const [orig] = await buildCards([parseVaultNote("甲.md", "问 :: 答")]);
+  const rated = recordRating({}, orig.id, 0, 4, "2026-12-01", {
+    path: orig.path,
+    fingerprint: orig.fingerprint,
+    prompt: orig.question,
+  });
+  const [moved] = await buildCards([parseVaultNote("乙.md", "问 :: 答")]);
+  const res = reconcileReviewRecords([moved], rated.records, { incomplete: true });
+  assert.equal(res.recovered.length, 0);
+  assert.ok(res.records[orig.id]);
 });

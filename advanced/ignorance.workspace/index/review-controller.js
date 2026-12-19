@@ -1,13 +1,16 @@
 import { cacheFile } from "../core/store.js";
-import { buildCards, recordRating, reviewQueue } from "./review.js";
+import { buildCards, deleteOrphanRecord, linkOrphanRecord, reconcileReviewRecords, recordRating, reviewQueue } from "./review.js";
 import { applyReviewMerge, exportReviewBackup, parseReviewImport, planReviewMerge } from "./review-migration.js";
 import { localToday } from "./query.js";
 
 const SCORE_PREFIX = "review-request-";
 const EXPORT_PREFIX = "review-export-request-";
 const IMPORT_PREFIX = "review-import-request-";
+const LINK_PREFIX = "review-link-request-";
+const DELETE_PREFIX = "review-delete-request-";
 const RESPONSE_KEY = "review-responses";
 const ALARM = "review-reminder";
+const SCHEMA_VERSION = 2;
 const TIMEOUT = 60_000;
 const REQUESTS_PER_TICK = 16;
 const HISTORY_DAYS = 366;
@@ -38,29 +41,90 @@ export function createReview(api, index, subscriptions) {
     return promise;
   }
 
+  async function syncRecords(state, cards) {
+    const reviewKey = state.scope + "-review";
+    let stored = (await api.storage.get(reviewKey)) ?? {};
+    const needsUpgrade = (stored.schemaVersion ?? 1) < SCHEMA_VERSION && Object.keys(stored.records ?? {}).length > 0;
+    const preview = reconcileReviewRecords(cards, stored.records ?? {}, { incomplete: Boolean(state.incomplete) });
+    if (needsUpgrade || preview.changed) {
+      await withReviewLock(state.scope, async () => {
+        const current = (await api.storage.get(reviewKey)) ?? {};
+        const backupKey = state.scope + "-review-backup-v1";
+        if ((current.schemaVersion ?? 1) < SCHEMA_VERSION && Object.keys(current.records ?? {}).length > 0) {
+          const existingBackup = await api.storage.get(backupKey);
+          if (!existingBackup) await api.storage.set(backupKey, current);
+        }
+        const reconciled = reconcileReviewRecords(cards, current.records ?? {}, { incomplete: Boolean(state.incomplete) });
+        if ((current.schemaVersion ?? 1) < SCHEMA_VERSION || reconciled.changed) {
+          stored = await api.storage.update(reviewKey, (latest) => {
+            const safe = latest ?? {};
+            const latestRec = reconcileReviewRecords(cards, safe.records ?? {}, { incomplete: Boolean(state.incomplete) });
+            return { ...safe, schemaVersion: SCHEMA_VERSION, records: latestRec.records };
+          });
+        } else {
+          stored = current;
+        }
+      });
+    }
+    const finalRec = reconcileReviewRecords(cards, stored.records ?? {}, { incomplete: Boolean(state.incomplete) });
+    return { stored, reconciled: finalRec };
+  }
+
   async function model(state) {
     const { cards } = await prepare(state);
-    const stored = (await api.storage.get(state.scope + "-review")) ?? {};
+    const { stored, reconciled } = await syncRecords(state, cards);
     const today = localToday();
     const queue = reviewQueue(cards, stored.records ?? {}, today, Object.keys(stored.history ?? {}));
-    return { ...queue, conflictCount: cards.filter((card) => card.answerConflict).length, reviewedToday: stored.history?.[today] ?? queue.reviewedToday, scope: state.scope };
+    return {
+      ...queue,
+      conflictCount: cards.filter((card) => card.answerConflict).length,
+      reviewedToday: stored.history?.[today] ?? queue.reviewedToday,
+      scope: state.scope,
+      orphans: reconciled.orphans,
+      unscheduledCards: reconciled.unscheduledCards.slice(0, 50),
+    };
   }
 
   async function score(state, request) {
     const { byId } = await prepare(state);
     const today = localToday();
-    if (!byId.has(request.card) || ![0, 2, 4, 5].includes(request.quality)) return "卡片已更新";
+    const card = byId.get(request.card);
+    if (!card || ![0, 2, 4, 5].includes(request.quality)) return "卡片已更新";
     let changed = false;
     await withReviewLock(state.scope, () => api.storage.update(state.scope + "-review", (current) => {
       const safe = current ?? {};
-      const result = recordRating(safe.records ?? {}, request.card, request.version, request.quality, today);
+      const result = recordRating(safe.records ?? {}, request.card, request.version, request.quality, today, {
+        path: card.path,
+        fingerprint: card.fingerprint,
+        prompt: card.question,
+      });
       changed = result.updated;
       if (!changed) return safe;
       const history = { ...safe.history, [today]: (safe.history?.[today] ?? 0) + 1 };
       const recent = Object.entries(history).sort(([a], [b]) => b.localeCompare(a)).slice(0, HISTORY_DAYS);
-      return { ...safe, records: result.records, history: Object.fromEntries(recent) };
+      return { ...safe, schemaVersion: SCHEMA_VERSION, records: result.records, history: Object.fromEntries(recent) };
     }));
     return changed ? "" : "这张卡片已在其他窗口复习";
+  }
+
+  async function linkOrphan(state, request) {
+    const { byId } = await prepare(state);
+    const targetCard = byId.get(request.targetCardId);
+    if (!targetCard) throw new Error("目标卡片不存在或已更新");
+    await withReviewLock(state.scope, () => api.storage.update(state.scope + "-review", (current) => {
+      const safe = current ?? {};
+      const nextRecords = linkOrphanRecord(safe.records ?? {}, request.orphanId, targetCard);
+      return { ...safe, schemaVersion: SCHEMA_VERSION, records: nextRecords };
+    }));
+  }
+
+  async function deleteOrphan(scope, request) {
+    if (request.confirmed !== true) throw new Error("删除失联排期前必须确认");
+    await withReviewLock(scope, () => api.storage.update(scope + "-review", (current) => {
+      const safe = current ?? {};
+      const nextRecords = deleteOrphanRecord(safe.records ?? {}, request.orphanId);
+      return { ...safe, schemaVersion: SCHEMA_VERSION, records: nextRecords };
+    }));
   }
 
   async function exportBackup(scope) {
@@ -104,11 +168,13 @@ export function createReview(api, index, subscriptions) {
     const isScore = key.startsWith(SCORE_PREFIX);
     const isExport = key.startsWith(EXPORT_PREFIX);
     const isImport = key.startsWith(IMPORT_PREFIX);
-    if (!isScore && !isExport && !isImport) return false;
+    const isLink = key.startsWith(LINK_PREFIX);
+    const isDelete = key.startsWith(DELETE_PREFIX);
+    if (!isScore && !isExport && !isImport && !isLink && !isDelete) return false;
 
     let state;
     let scope;
-    if (isScore) {
+    if (isScore || isLink) {
       state = await statePromise();
       scope = state.status === "ready" ? state.scope : undefined;
     } else {
@@ -145,6 +211,20 @@ export function createReview(api, index, subscriptions) {
         } catch (error) {
           await writeResponse(key, { error: error.message });
         }
+      } else if (isLink) {
+        try {
+          await linkOrphan(state, request);
+          await writeResponse(key, { error: "", linked: true });
+        } catch (error) {
+          await writeResponse(key, { error: error.message });
+        }
+      } else if (isDelete) {
+        try {
+          await deleteOrphan(scope, request);
+          await writeResponse(key, { error: "", deleted: true });
+        } catch (error) {
+          await writeResponse(key, { error: error.message });
+        }
       }
       await api.storage.remove(key);
       return true;
@@ -157,7 +237,11 @@ export function createReview(api, index, subscriptions) {
     polling = true;
     try {
       const keys = (await api.storage.keys()).filter((key) =>
-        key.startsWith(SCORE_PREFIX) || key.startsWith(EXPORT_PREFIX) || key.startsWith(IMPORT_PREFIX));
+        key.startsWith(SCORE_PREFIX)
+        || key.startsWith(EXPORT_PREFIX)
+        || key.startsWith(IMPORT_PREFIX)
+        || key.startsWith(LINK_PREFIX)
+        || key.startsWith(DELETE_PREFIX));
       if (!keys.length) return;
       let cachedState;
       const getState = () => {

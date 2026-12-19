@@ -40,6 +40,9 @@ let migrationMessage = "";
 let exportedText = "";
 let importText = "";
 let importPreview;
+let orphanBusy;
+let orphanMessage = "";
+let confirmDeleteId = "";
 
 function makeKey(prefix) {
   const nonce = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
@@ -216,6 +219,114 @@ async function requestImport(mode, strategy = "keep-existing") {
   }
 }
 
+async function requestOrphanLink(orphanId, targetCardId) {
+  if (orphanBusy || !reviewModel?.scope || !targetCardId) return;
+  const key = makeKey("review-link-request-");
+  const request = { key, kind: "link", scope: reviewModel.scope, at: Date.now() };
+  orphanBusy = request;
+  orphanMessage = "";
+  confirmDeleteId = "";
+  showReview(reviewModel);
+  try {
+    await sdk.storage.set(key, { orphanId, targetCardId, scope: request.scope, at: request.at });
+  } catch (error) {
+    if (orphanBusy !== request) return;
+    orphanBusy = undefined;
+    orphanMessage = "无法发起关联";
+    sdk.log?.(error.message);
+    showReview(reviewModel);
+  }
+}
+
+async function requestOrphanDelete(orphanId) {
+  if (orphanBusy || !reviewModel?.scope) return;
+  const key = makeKey("review-delete-request-");
+  const request = { key, kind: "delete", scope: reviewModel.scope, at: Date.now() };
+  orphanBusy = request;
+  orphanMessage = "";
+  confirmDeleteId = "";
+  showReview(reviewModel);
+  try {
+    await sdk.storage.set(key, { orphanId, confirmed: true, scope: request.scope, at: request.at });
+  } catch (error) {
+    if (orphanBusy !== request) return;
+    orphanBusy = undefined;
+    orphanMessage = "无法发起删除";
+    sdk.log?.(error.message);
+    showReview(reviewModel);
+  }
+}
+
+function renderOrphans(model) {
+  if (!model.orphans?.length) return null;
+  const section = element("details");
+  section.className = "orphan-section";
+  const summary = element("summary", `失联排期 · ${model.orphans.length} 条`);
+  section.append(summary);
+  if (orphanMessage) section.append(element("p", orphanMessage));
+  for (const orphan of model.orphans) {
+    const item = element("div");
+    item.className = "orphan-item";
+    item.append(element("p", orphan.prompt || "旧记录（无内容记录）"));
+    const meta = element("p", `${orphan.path ? `${orphan.path} · ` : ""}间隔 ${orphan.interval} 天 · 到期 ${orphan.due}`);
+    meta.className = "orphan-meta";
+    item.append(meta);
+
+    const choices = orphan.candidates?.length ? orphan.candidates : (model.unscheduledCards ?? []);
+    if (choices.length) {
+      const row = element("div");
+      row.className = "orphan-link";
+      const select = element("select");
+      select.setAttribute("aria-label", "选择关联卡片");
+      for (const candidate of choices) {
+        const option = element("option", `${candidate.path} · ${candidate.question}`);
+        option.value = candidate.id;
+        select.append(option);
+      }
+      const linkBtn = element("button", "关联");
+      linkBtn.type = "button";
+      linkBtn.disabled = Boolean(orphanBusy);
+      linkBtn.addEventListener("click", () => void requestOrphanLink(orphan.id, select.value));
+      row.append(select, linkBtn);
+      item.append(row);
+    }
+
+    const actions = element("div");
+    actions.className = "review-actions";
+    const exportBtn = element("button", "导出");
+    exportBtn.type = "button";
+    exportBtn.disabled = Boolean(migrationBusy);
+    exportBtn.addEventListener("click", () => void requestExport());
+    actions.append(exportBtn);
+
+    if (confirmDeleteId === orphan.id) {
+      const confirmBtn = element("button", "确认删除");
+      confirmBtn.type = "button";
+      confirmBtn.disabled = Boolean(orphanBusy);
+      confirmBtn.addEventListener("click", () => void requestOrphanDelete(orphan.id));
+      const cancelBtn = element("button", "取消");
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", () => {
+        confirmDeleteId = "";
+        showReview(model);
+      });
+      actions.append(confirmBtn, cancelBtn);
+    } else {
+      const delBtn = element("button", "删除");
+      delBtn.type = "button";
+      delBtn.disabled = Boolean(orphanBusy);
+      delBtn.addEventListener("click", () => {
+        confirmDeleteId = orphan.id;
+        showReview(model);
+      });
+      actions.append(delBtn);
+    }
+    item.append(actions);
+    section.append(item);
+  }
+  return section;
+}
+
 function showReview(model) {
   output.replaceChildren();
   if (!model) {
@@ -260,6 +371,8 @@ function showReview(model) {
   const list = element("ul");
   for (const day of model.upcoming) list.append(element("li", `${day.date} · ${day.count} 张`));
   output.append(heading, list);
+  const orphanSection = renderOrphans(model);
+  if (orphanSection) output.append(orphanSection);
   renderMigration();
 }
 
@@ -319,6 +432,25 @@ async function pollMigrationResponse(version, context) {
   renderMigration();
 }
 
+async function pollOrphanResponse(version, context) {
+  const pending = orphanBusy;
+  if (!pending) return;
+  const response = (await sdk.storage.get("review-responses"))?.[pending.key];
+  if (version !== readVersion || context !== reviewContext || orphanBusy !== pending) return;
+  if (!response && Date.now() - pending.at <= 12_000) return;
+  orphanBusy = undefined;
+  if (!response) {
+    orphanMessage = "操作超时，请重试";
+  } else if (response.error) {
+    orphanMessage = response.error;
+  } else if (pending.kind === "link") {
+    orphanMessage = "已关联到目标卡片";
+  } else if (pending.kind === "delete") {
+    orphanMessage = "已删除失联排期";
+  }
+  if (reviewModel) showReview(reviewModel);
+}
+
 async function readReview() {
   const context = reviewContext;
   if (!context || document.hidden) return;
@@ -363,10 +495,16 @@ async function readReview() {
     importPreview = undefined;
     migrationMessage = "";
   }
+  if (data && orphanBusy && orphanBusy.scope !== data.scope) {
+    orphanBusy = undefined;
+    orphanMessage = "";
+    confirmDeleteId = "";
+  }
   if (data?.next?.id !== reviewModel?.next?.id) flipped = false;
   reviewModel = data;
   if (changed) showReview(data);
   await pollMigrationResponse(version, context);
+  await pollOrphanResponse(version, context);
 }
 
 function refresh() {

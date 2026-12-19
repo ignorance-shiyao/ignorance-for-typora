@@ -10,6 +10,7 @@ import {
   planReviewMerge,
 } from "../advanced/ignorance.workspace/index/review-migration.js";
 import { createReview } from "../advanced/ignorance.workspace/index/review-controller.js";
+import { buildCards } from "../advanced/ignorance.workspace/index/review.js";
 import { cacheFile } from "../advanced/ignorance.workspace/core/store.js";
 import { parseVaultNote } from "../advanced/ignorance.workspace/core/parse.js";
 
@@ -251,4 +252,96 @@ test("Worker 通道与命令入口支持预览后确认导入、取消不写入�
   folders = [];
   await review.exportCommand();
   assert.ok(toasts.some((m) => m.includes("请先打开工作区文件夹")));
+});
+
+test("0.3.0：首次升级前自动留备份，升级与退回旧版后复习记录条数与状态一致，并支持手动关联与确认删除", async (t) => {
+  const root = "/synthetic-upgrade-vault";
+  const scope = await cacheFile(root);
+  const noteA = parseVaultNote("学习/甲.md", "问题甲 :: 答案甲");
+  const noteB = parseVaultNote("学习/乙.md", "问题乙 :: 答案乙");
+  const [cardA, cardB] = await buildCards([noteA, noteB]);
+
+  // 模拟 0.1.0 旧版存储（无 schemaVersion、无 path/fingerprint）
+  const legacyStored = {
+    records: {
+      [cardA.id]: { ...SAMPLE_RECORD_A },
+      [cardB.id]: { ...SAMPLE_RECORD_B },
+      "legacy-orphan-id": { ...SAMPLE_RECORD_A, due: "2026-12-10" },
+    },
+    history: { "2026-11-28": 2 },
+  };
+  const storage = new Map([[scope + "-review", structuredClone(legacyStored)]]);
+  const locks = new Map();
+  const subscriptions = [];
+  t.after(() => subscriptions.forEach((s) => s.dispose()));
+
+  const api = {
+    settings: { get: () => false },
+    workspace: { folders: async () => [root] },
+    storage: {
+      get: async (k) => storage.get(k),
+      set: async (k, v) => { storage.set(k, v); },
+      remove: async (k) => { storage.delete(k); },
+      keys: async () => [...storage.keys()],
+      update: async (k, fn) => {
+        const next = fn(storage.get(k));
+        storage.set(k, next);
+        return next;
+      },
+    },
+    runtime: {
+      lock: (key, work) => {
+        const next = (locks.get(key) ?? Promise.resolve()).then(work);
+        locks.set(key, next.catch(() => {}));
+        return next;
+      },
+    },
+    ui: { toast: async () => {}, input: async () => null, quickPick: async () => null },
+  };
+
+  let records = [noteA, noteB];
+  let rev = "r1";
+  const review = createReview(
+    api,
+    { state: async () => ({ status: "ready", scope, revision: rev, records, incomplete: false }) },
+    subscriptions,
+  );
+
+  // 首次运行：自动生成升级前备份，并回填 cardA/cardB 的 path 与 fingerprint
+  const model1 = await review.model({ status: "ready", scope, revision: rev, records, incomplete: false });
+  const backup = storage.get(scope + "-review-backup-v1");
+  assert.ok(backup, "首次升级前必须自动写入备份");
+  assert.equal(Object.keys(backup.records).length, 3);
+  const upgraded = storage.get(scope + "-review");
+  assert.equal(upgraded.schemaVersion, 2);
+  assert.equal(Object.keys(upgraded.records).length, 3, "升级后记录条数一致");
+  assert.equal(upgraded.records[cardA.id].path, "学习/甲.md");
+  assert.ok(upgraded.records[cardA.id].fingerprint);
+  assert.equal(model1.orphans.length, 1);
+  assert.equal(model1.orphans[0].id, "legacy-orphan-id");
+
+  // 演练退回旧版：旧版仅读取标准 SM-2 字段并导出/解析，记录条数一致
+  const exported = exportReviewBackup(scope, upgraded);
+  const reparsed = parseReviewImport(JSON.stringify(exported), scope);
+  assert.equal(Object.keys(reparsed.data.records).length, 3, "退回旧版解析后复习记录条数一致");
+  assert.equal(reparsed.data.records[cardA.id].interval, SAMPLE_RECORD_A.interval);
+
+  // 笔记甲移动目录后，再次计算模型自动找回进度
+  const movedA = parseVaultNote("归档/甲.md", "问题甲 :: 答案甲");
+  records = [movedA, noteB];
+  rev = "r2";
+  const model2 = await review.model({ status: "ready", scope, revision: rev, records, incomplete: false });
+  const [movedCardA] = await buildCards([movedA]);
+  assert.ok(storage.get(scope + "-review").records[movedCardA.id], "移动后应自动接回原排期");
+  assert.equal(model2.orphans.length, 1, "只剩原先的无指纹失联记录");
+
+  // 通过通道确认删除失联排期
+  storage.set("review-delete-request-1", { scope, orphanId: "legacy-orphan-id", confirmed: true, at: Date.now() });
+  for (let i = 0; i < 20; i++) {
+    if (storage.get("review-responses")?.["review-delete-request-1"]) break;
+    await delay(50);
+  }
+  const delRes = storage.get("review-responses")?.["review-delete-request-1"];
+  assert.equal(delRes?.error, "");
+  assert.equal(storage.get(scope + "-review").records["legacy-orphan-id"], undefined);
 });

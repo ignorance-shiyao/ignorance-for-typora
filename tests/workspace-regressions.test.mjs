@@ -718,3 +718,132 @@ test("0.2.0：搜索视图支持方向键选择、回车展开、Esc 清空、�
   assert.equal(savedState.query, "");
   assert.equal(matches.textContent, "请输入关键词");
 });
+
+test("0.3.0：复习侧栏展示失联排期列表，支持手动关联与二次确认删除", async () => {
+  const storage = new Map([
+    ["detail-contexts", {
+      "blk-r": {
+        updated: Date.now(),
+        review: {
+          scope: "scope-orphan-ui",
+          due: 0,
+          reviewedToday: 0,
+          streak: 0,
+          upcoming: [],
+          next: null,
+          conflictCount: 0,
+          orphans: [
+            {
+              id: "orphan-1",
+              due: "2026-12-25",
+              interval: 6,
+              repetitions: 2,
+              path: "旧目录/甲.md",
+              prompt: "核心原则",
+              candidates: [
+                { id: "cand-1", path: "归档/副本1.md", name: "副本1", question: "核心原则" },
+                { id: "cand-2", path: "归档/副本2.md", name: "副本2", question: "核心原则" },
+              ],
+            },
+          ],
+          unscheduledCards: [],
+        },
+      },
+    }],
+  ]);
+  const makeNode = (tag) => {
+    const node = {
+      tag,
+      className: "",
+      textContent: "",
+      value: "",
+      hidden: false,
+      disabled: false,
+      attrs: {},
+      listeners: {},
+      children: [],
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+      replaceChildren(...items) { this.children = [...items]; },
+      append(...items) {
+        for (const item of items) {
+          this.children.push(item);
+          if (this.tag === "select" && item.tag === "option" && !this.value) this.value = item.value;
+        }
+      },
+      click() { for (const fn of this.listeners.click ?? []) fn(); },
+    };
+    return node;
+  };
+  const output = makeNode("main");
+  const migration = makeNode("section");
+  let onDoc;
+  let pollFn;
+  const sdk = {
+    storage: {
+      get: async (k) => storage.get(k),
+      set: async (k, v) => { storage.set(k, v); },
+    },
+    onDocument: (fn) => { onDoc = fn; },
+    log() {},
+  };
+  const context = {
+    window: { typora: { view: sdk }, addEventListener() {} },
+    document: {
+      hidden: false,
+      querySelector: (sel) => (sel === "#output" ? output : migration),
+      createElement: makeNode,
+      addEventListener() {},
+    },
+    setInterval: (fn) => { pollFn = fn; return 1; },
+    clearInterval() {},
+    setTimeout: () => 1,
+    clearTimeout() {},
+  };
+  runInNewContext(await readFile(new URL(WORKSPACE + "views/review.js", import.meta.url), "utf8"), context);
+  onDoc({ blocks: [{ id: "blk-r" }] });
+  await delay(30);
+
+  const walk = (node, acc = []) => {
+    if (!node || typeof node !== "object") return acc;
+    acc.push(node);
+    for (const child of node.children ?? []) walk(child, acc);
+    return acc;
+  };
+  const findBtn = (label) => walk(output).find((n) => n.tag === "button" && n.textContent === label);
+  const orphanDetails = walk(output).find((n) => n.tag === "details" && n.className === "orphan-section");
+  assert.ok(orphanDetails, "有失联排期时应渲染失联排期区域");
+
+  // 手动关联第 2 个候选
+  const select = walk(orphanDetails).find((n) => n.tag === "select");
+  assert.ok(select, "应提供候选卡片下拉框");
+  select.value = "cand-2";
+  const linkBtn = findBtn("关联");
+  assert.ok(linkBtn);
+  linkBtn.click();
+  await delay(10);
+  const linkKey = [...storage.keys()].find((k) => k.startsWith("review-link-request-"));
+  assert.ok(linkKey, "点击关联应提交 review-link-request");
+  assert.equal(storage.get(linkKey).orphanId, "orphan-1");
+  assert.equal(storage.get(linkKey).targetCardId, "cand-2");
+
+  // 模拟后端完成关联请求，解除 orphanBusy
+  storage.set("review-responses", { [linkKey]: { error: "", linked: true, at: Date.now() } });
+  pollFn();
+  await delay(20);
+
+  // 删除失联排期：先点「删除」不会直接发送请求，点「确认删除」才发送
+  const delBtn = findBtn("删除");
+  assert.ok(delBtn);
+  delBtn.click();
+  await delay(10);
+  assert.equal([...storage.keys()].some((k) => k.startsWith("review-delete-request-")), false, "未二次确认不得发送删除请求");
+  const confirmBtn = findBtn("确认删除");
+  assert.ok(confirmBtn, "点击删除后应出现确认删除按钮");
+  confirmBtn.click();
+  await delay(10);
+  const delKey = [...storage.keys()].find((k) => k.startsWith("review-delete-request-"));
+  assert.ok(delKey, "确认删除后应提交 review-delete-request");
+  assert.equal(storage.get(delKey).confirmed, true);
+});

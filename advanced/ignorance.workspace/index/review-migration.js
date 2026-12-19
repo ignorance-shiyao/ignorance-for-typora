@@ -30,6 +30,9 @@ function validateRecord(id, entry) {
   }
   const clean = { ease: Number(ease.toFixed(2)), repetitions, interval, due: normalizedDue, version };
   if (normalizedReviewed) clean.reviewed = normalizedReviewed;
+  if (typeof entry.path === "string" && entry.path.trim()) clean.path = entry.path.trim();
+  if (typeof entry.fingerprint === "string" && entry.fingerprint.trim()) clean.fingerprint = entry.fingerprint.trim();
+  if (typeof entry.prompt === "string" && entry.prompt.trim()) clean.prompt = entry.prompt.trim().slice(0, 60);
   return clean;
 }
 
