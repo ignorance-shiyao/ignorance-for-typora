@@ -285,8 +285,13 @@ export function createIndex(api, { flushDelayMs = DEFAULT_FLUSH_MS } = {}) {
       } else {
         liveMap[path] = { hash: digest, note: parseVaultNote(path, markdown) };
       }
-      await api.storage.set(key + "-live", liveMap);
-      await api.storage.set(key + "-live-revision", globalThis.crypto.randomUUID());
+      if (Object.keys(liveMap).length === 0) {
+        await api.storage.remove?.(key + "-live");
+        await api.storage.remove?.(key + "-live-revision");
+      } else {
+        await api.storage.set(key + "-live", liveMap);
+        await api.storage.set(key + "-live-revision", globalThis.crypto.randomUUID());
+      }
       updatedLive = true;
     });
     if (updatedLive) {

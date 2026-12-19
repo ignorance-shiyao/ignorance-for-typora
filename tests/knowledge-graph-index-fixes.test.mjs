@@ -212,5 +212,11 @@ test("continuous edits do not rewrite the main index file repeatedly, yet update
   markdown = "# 乙\n\n新编辑 [[a]]";
   await index.updateCurrent();
   assert.equal(mainWrites, 3, "切换到另一篇笔记时应把上一篇草稿合并写回主缓存");
+
+  // Reverting live edit back to disk content removes the empty live storage key cleanly
+  markdown = "# 乙";
+  await index.updateCurrent();
+  const liveKeys = [...kv.keys()].filter((k) => k.endsWith("-live") || k.endsWith("-live-revision"));
+  assert.equal(liveKeys.length, 0, "撤回改动回到磁盘原文时应清除空的草稿存储键");
   index.dispose();
 });

@@ -53,6 +53,7 @@ let sideBox;
 let miniBox;
 let emptyBox;
 let sideSignature = "";
+let dockSignature = "";
 let infoMap = {};
 let globalGraph;
 let loadedGlobalId;
@@ -263,7 +264,9 @@ function draw() {
       searchCount.textContent = "";
     } else {
       searchCount.hidden = false;
-      const pos = state.searchIndex >= 0 && state.searchIndex < matchedList.length ? `${state.searchIndex + 1}/` : "";
+      const activeIdx = state.selected ? matchedList.findIndex((node) => node.id === state.selected) : -1;
+      state.searchIndex = activeIdx;
+      const pos = activeIdx >= 0 ? `${activeIdx + 1}/` : "";
       searchCount.textContent = `${pos}${matchedList.length}`;
     }
   }
@@ -423,6 +426,9 @@ function drawCounts(graph, full) {
 function drawDock(full, groups) {
   if (!dockBox) return;
   const list = isDense(full) && state.orphans ? orphanNotes(full) : [];
+  const sig = [state.dock, state.orphans, state.group ?? "", state.scope, state.depth, list.length, data.version].join("|");
+  if (sig === dockSignature) return;
+  dockSignature = sig;
   dockBox.hidden = list.length === 0;
   dockBox.replaceChildren();
   if (!list.length) return;
@@ -434,6 +440,7 @@ function drawDock(full, groups) {
   toggle.addEventListener("click", () => {
     state.dock = !state.dock;
     if (!state.dock) { state.dockQuery = ""; state.dockLimit = 60; }
+    dockSignature = "";
     drawDock(full, groups);
   });
   dockBox.append(toggle);
@@ -991,6 +998,7 @@ function build() {
   left.append(stage, legendBox);
   const body = control("div", { className: `graph-body ${state.full ? "side" : state.layout}` });
   sideSignature = "";
+  dockSignature = "";
   // The folder filter is only visible and clearable in the side tree.
   if (!state.full && state.layout !== "side") state.group = undefined;
   if (state.full || state.layout === "side") {

@@ -558,6 +558,12 @@ test("0.2.0: 1,000 orphan notes in dock are all reachable via search or load-mor
 
   const dockInput = h.output.querySelector(".dock-search");
   assert.ok(dockInput, "孤立笔记超过 60 篇时胶囊内应提供筛选框");
+  // Redrawing canvas (e.g. hover) while dock is open must keep the same dock-search input node so typing never loses focus
+  h.doc.activeElement = dockInput;
+  h.output.querySelector("svg.graph-canvas").dispatchEvent({ type: "pointerleave" });
+  h.output.querySelector('button[aria-label="箭头"]').click();
+  assert.equal(h.output.querySelector(".dock-search"), dockInput, "画布重绘时不应销毁重建孤立胶囊筛选框导致失焦");
+
   dockInput.value = "o0999";
   dockInput.dispatchEvent({ type: "input" });
   const btns = h.output.querySelectorAll(".dock-list .pill-link");
@@ -659,6 +665,16 @@ test("0.2.1: search Enter/Shift+Enter cycles matches (ignoring IME composing), c
   canvas.dispatchEvent({ type: "dblclick", clientX: 5, clientY: 5 });
   const resetVw = canvas.getAttribute("viewBox").split(" ").map(Number)[2];
   assert.ok(Math.abs(resetVw - initialVw) < 0.01, "双击画布空白应重置适应画布");
+
+  // Search counter reflects actual selected match rather than stale searchIndex
+  search.value = "甲";
+  search.dispatchEvent({ type: "input" });
+  search.dispatchEvent({ type: "keydown", key: "Enter" });
+  assert.equal(countEl.textContent, "1/2");
+  treeB.click(); // select non-matching node "乙"
+  assert.equal(countEl.textContent, "2", "选中非搜索命中节点后不应再显示 1/2");
+  search.value = "";
+  search.dispatchEvent({ type: "input" });
 
   // Folder filter pill is visible and clears filter on click
   const docsShare = h.output.querySelectorAll(".share-part").find((b) => b.title.startsWith("资料"));
