@@ -36,6 +36,36 @@ input[type="search"] {
   font: inherit;
 }
 mark { background: var(--typora-panel); color: var(--typora-accent); }
+.search-item {
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.search-item.is-active {
+  background: var(--typora-panel);
+  outline: 1px solid var(--typora-border);
+}
+.result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+}
+.result-folder {
+  font-size: 12px;
+  opacity: 0.7;
+  overflow-wrap: anywhere;
+}
+.copy-path {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--typora-foreground);
+  opacity: 0.72;
+  text-decoration: none;
+}
+.copy-path:hover {
+  color: var(--typora-accent);
+  opacity: 1;
+}
 .review-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
 .review-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; }
 button:disabled { opacity: .55; cursor: default; }

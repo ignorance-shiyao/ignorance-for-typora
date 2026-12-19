@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseVaultNote } from "../advanced/ignorance.workspace/core/parse.js";
-import { parseTaskQuery, runTasks, weekTasks } from "../advanced/ignorance.workspace/index/tasks.js";
+import { parseTaskQuery, runTasks, sidebarTasks, weekTasks } from "../advanced/ignorance.workspace/index/tasks.js";
 
 const notes = [
   parseVaultNote("工作/甲.md", "# 交付\n- [ ] 明天 📅 2026-11-23 #重要\n- [ ] 逾期 due:2026-11-20 #重要\n- [x] 已完成 due:2026-11-23 #重要\n```\n- [ ] 忽略 due:2026-11-23\n```"),
@@ -102,4 +102,59 @@ test("侧栏详情：计算进行中停用后不再写入存储", async () => {
   release();
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(writes, 0);
+});
+
+test("0.2.0：calendar-week 表示自然周周一到周日，this-week 保持今天起七天不变", () => {
+  const sample = [
+    parseVaultNote("排期.md", [
+      "- [ ] 上周日 📅 2026-11-22",
+      "- [ ] 周一 📅 2026-11-23",
+      "- [ ] 周三今天 📅 2026-11-25",
+      "- [ ] 周日 📅 2026-11-29",
+      "- [ ] 下周一 📅 2026-11-30",
+      "- [ ] 下周二 📅 2026-12-01",
+    ].join("\n")),
+  ];
+  // 2026-11-25 是周三
+  const calWeek = runTasks(parseTaskQuery("status: open\ndue: calendar-week\nsort: due"), sample, "2026-11-25");
+  assert.deepEqual(
+    calWeek.groups[0].rows.map(({ cells }) => cells[2]),
+    ["2026-11-23", "2026-11-25", "2026-11-29"],
+  );
+  // this-week 保持今天起七天（2026-11-25 到 2026-12-01）
+  const rolling = runTasks(parseTaskQuery("status: open\ndue: this-week\nsort: due"), sample, "2026-11-25");
+  assert.deepEqual(
+    rolling.groups[0].rows.map(({ cells }) => cells[2]),
+    ["2026-11-25", "2026-11-29", "2026-11-30", "2026-12-01"],
+  );
+  // 周日边界：2026-11-22 是周日，自然周为 2026-11-16 至 2026-11-22
+  const onSunday = runTasks(parseTaskQuery("status: open\ndue: calendar-week\nsort: due"), sample, "2026-11-22");
+  assert.deepEqual(onSunday.groups[0].rows.map(({ cells }) => cells[2]), ["2026-11-22"]);
+});
+
+test("0.2.0：sidebarTasks 提供默认（逾期+七天）及逾期、今天、未来七天、无日期分视图与计数", () => {
+  const sample = [
+    parseVaultNote("甲.md", [
+      "- [ ] 已逾期 📅 2026-11-20",
+      "- [ ] 今天到期 📅 2026-11-22",
+      "- [ ] 三天后 📅 2026-11-25",
+      "- [ ] 远期 📅 2026-12-10",
+      "- [ ] 无日期任务",
+      "- [x] 已完成逾期 📅 2026-11-19",
+    ].join("\n")),
+  ];
+  const model = sidebarTasks(sample, "2026-11-22");
+  assert.equal(model.counts.overdue, 1);
+  assert.equal(model.counts.today, 1);
+  assert.equal(model.counts.week, 2);
+  assert.equal(model.counts.none, 1);
+  assert.equal(model.counts.default, 3);
+  assert.equal(model.count, 3, "顶层 count 兼容默认视图（逾期+未来七天）");
+  assert.deepEqual(
+    model.views.default.groups[0].rows.map(({ cells }) => cells[2]),
+    ["2026-11-20", "2026-11-22", "2026-11-25"],
+  );
+  assert.deepEqual(model.views.overdue.groups[0].rows.map(({ cells }) => cells[2]), ["2026-11-20"]);
+  assert.deepEqual(model.views.today.groups[0].rows.map(({ cells }) => cells[2]), ["2026-11-22"]);
+  assert.deepEqual(model.views.none.groups[0].rows.map(({ cells }) => cells[1]), ["待完成 无日期任务"]);
 });

@@ -25,3 +25,49 @@ button {
 .file-path { display: block; overflow-wrap: anywhere; user-select: text; }
 .file-path[hidden] { display: none; }
 svg { display: block; max-width: 100%; height: auto; min-width: 0; }
+.task-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.task-tab {
+  color: var(--typora-foreground);
+  background: transparent;
+  border: 1px solid var(--typora-border);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.task-tab.is-active {
+  color: var(--typora-accent);
+  background: var(--typora-panel);
+  border-color: var(--typora-accent);
+}
+@media (max-width: 420px) {
+  thead { display: none; }
+  tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--typora-border);
+  }
+  tbody td {
+    border-bottom: 0;
+    padding: 0;
+  }
+  tbody td:nth-child(2) {
+    order: -1;
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  tbody td:first-child,
+  tbody td:nth-child(n + 3) {
+    font-size: 12px;
+    opacity: 0.8;
+  }
+  tbody td:empty { display: none; }
+}

@@ -114,3 +114,72 @@ test("handles zero, negative values, Chinese mixed units, same-day average and c
   assert.equal(zhResult.points.length, 0);
   assert.match(zhResult.message ?? "", /单位不一致/);
 });
+
+test("0.2.0：折线图缺数据日期断开，填 0 不断开，跳过按三类拆分且连续天数写明截止日期", () => {
+  const gapNotes = [
+    { path: "日记/2026-11-01.md", properties: { date: "2026-11-01", 步数: 10 }, tags: [] },
+    { path: "日记/2026-11-02.md", properties: { date: "2026-11-02", 步数: 0 }, tags: [] },
+    // 2026-11-03 缺失 → 折线在此断开
+    { path: "日记/2026-11-04.md", properties: { date: "2026-11-04", 步数: 30 }, tags: [] },
+    { path: "日记/2026-11-05.md", properties: { date: "2026-11-05", 步数: 40 }, tags: [] },
+    // 跳过三类样本
+    { path: "日记/无日期.md", properties: { 步数: 20 }, tags: [] },
+    { path: "日记/2026-11-06.md", properties: {}, tags: [] },
+    { path: "日记/2026-11-07.md", properties: { 步数: "很多" }, tags: [] },
+  ];
+  const result = runTrack(parseTrack("field: 步数"), gapNotes, "2026-11-10");
+  const polylines = [...result.chart.matchAll(/<polyline\b[^>]*points="([^"]+)"/g)];
+  assert.equal(polylines.length, 2, "缺日期处应断开成两段折线，且填 0 的 11-02 与 11-01 保持连接");
+  assert.equal(polylines[0][1].trim().split(/\s+/).length, 2);
+  assert.equal(polylines[1][1].trim().split(/\s+/).length, 2);
+  assert.deepEqual(result.skippedDetail, { noDate: 1, noField: 1, invalidNumber: 1 });
+  assert.equal(result.skipped, 3);
+  assert.match(result.summary, /跳过 3 个文件（缺日期 1、缺字段 1、非数字 1）/);
+  assert.match(result.summary, /连续 2 天（截至 2026-11-05）/);
+});
+
+test("0.2.0：窄编辑区渲染图表时按容器宽度放大坐标文字字号以保持可读", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { runInNewContext } = await import("node:vm");
+  const textAttrs = new Map([["font-size", "12"]]);
+  const textNode = {
+    getAttribute: (k) => textAttrs.get(k),
+    setAttribute: (k, v) => textAttrs.set(k, String(v)),
+  };
+  const svgAttrs = new Map([["width", "640"], ["height", "245"], ["viewBox", "0 0 640 245"]]);
+  const svg = {
+    localName: "svg",
+    namespaceURI: "http://www.w3.org/2000/svg",
+    querySelectorAll: (sel) => (sel === "text" ? [textNode] : []),
+    getAttribute: (k) => svgAttrs.get(k),
+    setAttribute: (k, v) => svgAttrs.set(k, String(v)),
+    append() {},
+  };
+  let receive;
+  const sdk = {
+    theme: { vars: {}, dark: false },
+    onMessage: (fn) => { receive = fn; },
+    onSnapshot() {},
+    autoHeight() {},
+    onOpen() {},
+    onTheme() {},
+  };
+  const output = { clientWidth: 320, replaceChildren() {}, append() {} };
+  const context = {
+    window: { typora: { view: sdk }, addEventListener() {} },
+    document: {
+      querySelector: () => output,
+      createElement: () => ({}),
+      createElementNS: () => ({ setAttribute() {} }),
+      importNode: () => svg,
+      addEventListener() {},
+    },
+    DOMParser: class { parseFromString() { return { documentElement: svg }; } },
+    XMLSerializer: class { serializeToString() { return "<svg/>"; } },
+    getComputedStyle: () => ({ getPropertyValue: () => "" }),
+    setInterval() {},
+  };
+  runInNewContext(await readFile(new URL("../advanced/ignorance.workspace/views/track.js", import.meta.url), "utf8"), context);
+  receive({ chart: "<svg/>", summary: "最小 10" });
+  assert.ok(Number(textAttrs.get("font-size")) >= 18, `窄容器 320px 下 SVG 字号应放大补偿，实际 ${textAttrs.get("font-size")}`);
+});

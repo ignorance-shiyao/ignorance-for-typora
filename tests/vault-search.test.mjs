@@ -33,3 +33,20 @@ test("returns no results for blank searches and still supports filter-only searc
   assert.deepEqual(names(" \t\n"), []);
   assert.ok(names("path:检索/").length > 0);
 });
+
+test("0.2.0：同名笔记直接返回能区分的最短上级目录，唯一名称不附带多余目录", () => {
+  const dupIndex = createSearchIndex([
+    parseVaultNote("项目A/计划.md", "# 计划\n发布排期"),
+    parseVaultNote("项目B/计划.md", "# 计划\n发布排期"),
+    parseVaultNote("团队1/2026/周报.md", "# 周报\n发布排期"),
+    parseVaultNote("团队2/2026/周报.md", "# 周报\n发布排期"),
+    parseVaultNote("独立/总览.md", "# 总览\n发布排期"),
+  ]);
+  const results = searchNotes(dupIndex, parseSearch("发布排期"), 10);
+  const folderByPath = Object.fromEntries(results.map((r) => [r.path, r.folder]));
+  assert.equal(folderByPath["项目A/计划.md"], "项目A");
+  assert.equal(folderByPath["项目B/计划.md"], "项目B");
+  assert.equal(folderByPath["团队1/2026/周报.md"], "团队1/2026");
+  assert.equal(folderByPath["团队2/2026/周报.md"], "团队2/2026");
+  assert.equal(folderByPath["独立/总览.md"], "");
+});

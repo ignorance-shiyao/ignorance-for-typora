@@ -37,20 +37,64 @@ function valueNode(model, row, index) {
     : document.createTextNode(text);
 }
 
+let activeTab = "default";
+let latestSidebar;
+
+const SIDEBAR_TABS = [
+  { id: "default", label: "逾期与七天", empty: "未来七天没有逾期或到期任务" },
+  { id: "overdue", label: "逾期", empty: "没有逾期任务" },
+  { id: "today", label: "今天", empty: "今天没有到期任务" },
+  { id: "week", label: "未来七天", empty: "未来七天没有到期任务" },
+  { id: "none", label: "无日期", empty: "没有无日期任务" },
+];
+
+function renderTabs(model) {
+  const bar = element("div");
+  bar.className = "task-tabs";
+  bar.setAttribute("role", "tablist");
+  for (const tab of SIDEBAR_TABS) {
+    const count = model.counts?.[tab.id] ?? 0;
+    const label = tab.id === "overdue" && count > 0 ? `${tab.label} ${count}` : tab.label;
+    const button = element("button", label);
+    button.type = "button";
+    button.className = tab.id === activeTab ? "task-tab is-active" : "task-tab";
+    button.setAttribute("role", "tab");
+    button.setAttribute("data-tab", tab.id);
+    button.setAttribute("aria-selected", String(tab.id === activeTab));
+    button.addEventListener("click", () => {
+      if (activeTab === tab.id) return;
+      activeTab = tab.id;
+      void sdk.setState?.({ tab: activeTab });
+      if (latestSidebar) render(latestSidebar);
+    });
+    bar.append(button);
+  }
+  return bar;
+}
+
 function render(model) {
   output.replaceChildren();
   if (model.indexWarning) output.append(indexWarningNode(model.indexWarning));
-  if (model.message) {
-    output.append(element("p", model.message));
-  } else if (!model.count) {
-    output.append(element("p", isFenceResults ? "没有匹配的任务" : "未来七天没有到期任务"));
+  let viewModel = model;
+  let emptyText = isFenceResults ? "没有匹配的任务" : "未来七天没有到期任务";
+  if (!isFenceResults && model.views) {
+    latestSidebar = model;
+    output.append(renderTabs(model));
+    const currentTab = SIDEBAR_TABS.find((item) => item.id === activeTab) ?? SIDEBAR_TABS[0];
+    viewModel = model.views[currentTab.id] ?? model;
+    emptyText = currentTab.empty;
+  }
+  if (viewModel.message) {
+    output.append(element("p", viewModel.message));
+  } else if (!viewModel.count) {
+    output.append(element("p", emptyText));
   } else {
-    for (const { label, rows } of model.groups) {
+    for (const { label, rows } of viewModel.groups) {
       const group = element("section");
       if (label) group.append(element("h3", label));
       const table = element("table");
       const header = element("tr");
-      for (const title of model.columns) {
+      for (const title of viewModel.columns) {
         const th = element("th", title);
         th.scope = "col";
         header.append(th);
@@ -62,7 +106,7 @@ function render(model) {
         const tr = element("tr");
         row.cells.forEach((_, index) => {
           const cell = element("td");
-          cell.append(valueNode(model, row, index));
+          cell.append(valueNode(viewModel, row, index));
           tr.append(cell);
         });
         body.append(tr);
@@ -159,6 +203,13 @@ if (isFenceResults) {
   let announcedBlock;
   let validUntil = 0;
   let pending;
+
+  void Promise.resolve(sdk.getState?.()).then((saved) => {
+    if (saved?.tab && SIDEBAR_TABS.some((item) => item.id === saved.tab)) {
+      activeTab = saved.tab;
+      if (latestSidebar) render(latestSidebar);
+    }
+  }).catch(() => {});
 
   async function readWeek() {
     const context = activeBlock;

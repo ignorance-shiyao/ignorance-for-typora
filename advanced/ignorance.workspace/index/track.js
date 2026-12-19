@@ -76,6 +76,26 @@ function heatmap(points, start, end, field) {
   return svgFrame(columns * 23 + 16, Math.ceil(count / columns) * 23 + 15, cells, field);
 }
 
+function isConsecutive(prevDate, currDate, interval) {
+  if (interval === "week") return dayOffset(prevDate, 7) === currDate;
+  if (interval === "month") {
+    const [py, pm] = prevDate.split("-").map(Number);
+    const [cy, cm] = currDate.split("-").map(Number);
+    return py * 12 + pm + 1 === cy * 12 + cm;
+  }
+  return dayOffset(prevDate, 1) === currDate;
+}
+
+function formatSkipped(detail) {
+  const total = detail.noDate + detail.noField + detail.invalidNumber;
+  if (!total) return "跳过 0 个文件";
+  const parts = [];
+  if (detail.noDate) parts.push(`缺日期 ${detail.noDate}`);
+  if (detail.noField) parts.push(`缺字段 ${detail.noField}`);
+  if (detail.invalidNumber) parts.push(`非数字 ${detail.invalidNumber}`);
+  return `跳过 ${total} 个文件（${parts.join("、")}）`;
+}
+
 function xyChart(query, points) {
   const base = query.type === "bar" ? 0 : undefined;
   const values = [...points.map(({ value }) => value), ...[query.goal, base].filter((value) => value !== undefined)];
@@ -93,7 +113,20 @@ function xyChart(query, points) {
   if (query.goal !== undefined) {
     shapes += `<line data-goal="${query.goal}" x1="54" x2="624" y1="${y(query.goal)}" y2="${y(query.goal)}" stroke="var(--typora-foreground)" stroke-dasharray="5 4"/>${svgText(64, y(query.goal) - 4, `目标 ${query.goal}`)}`;
   }
-  if (query.type === "line") shapes += `<polyline fill="none" stroke="var(--typora-accent)" stroke-width="2" points="${points.map(({ value }, index) => `${x(index)},${y(value)}`).join(" ")}"/>`;
+  if (query.type === "line") {
+    let segment = [];
+    const flush = () => {
+      if (segment.length >= 2) {
+        shapes += `<polyline fill="none" stroke="var(--typora-accent)" stroke-width="2" points="${segment.join(" ")}"/>`;
+      }
+      segment = [];
+    };
+    points.forEach(({ date, value }, index) => {
+      if (index > 0 && !isConsecutive(points[index - 1].date, date, query.interval)) flush();
+      segment.push(`${x(index)},${y(value)}`);
+    });
+    flush();
+  }
   let minGap = 520 / points.length;
   for (let i = 1; i < points.length; i++) minGap = Math.min(minGap, Math.max(4, x(i) - x(i - 1) - 2));
   const barWidth = Math.min(30, minGap);
@@ -113,49 +146,60 @@ export function runTrack(query, notes, today = localToday()) {
   const daily = new Set();
   const units = new Set();
   const first = query.days ? dayOffset(today, 1 - query.days) : undefined;
-  let skipped = 0;
+  const skippedDetail = { noDate: 0, noField: 0, invalidNumber: 0 };
   for (const note of notes) {
     if (!sourceIncludes(query.source, note)) continue;
     const date = calendarDate(note.properties.date) ?? calendarDate(note.name) ?? calendarDate(note.path.split("/").at(-1).replace(/\.(?:md|markdown)$/i, ""));
-    if (!date) { skipped++; continue; }
+    if (!date) { skippedDetail.noDate++; continue; }
     if (date > today || (first && date < first)) continue;
     let value;
     if (query.field.startsWith("#")) {
       value = Number(note.tags.includes(query.field.slice(1)));
     } else {
-      const parsed = parseNumberWithUnit(Object.hasOwn(note.properties, query.field) ? note.properties[query.field] : undefined);
-      if (parsed) {
-        value = parsed.value;
-        if (parsed.unit) units.add(parsed.unit);
+      const hasField = Object.hasOwn(note.properties, query.field);
+      const raw = hasField ? note.properties[query.field] : undefined;
+      if (!hasField || raw === undefined || raw === null || raw === "") {
+        skippedDetail.noField++;
+        continue;
       }
+      const parsed = parseNumberWithUnit(raw);
+      if (!parsed) {
+        skippedDetail.invalidNumber++;
+        continue;
+      }
+      value = parsed.value;
+      if (parsed.unit) units.add(parsed.unit);
     }
-    if (value === undefined) { skipped++; continue; }
     const key = bucket(date, query.interval);
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(value);
     daily.add(date);
   }
+  const skipped = skippedDetail.noDate + skippedDetail.noField + skippedDetail.invalidNumber;
   if (units.size > 1) {
-    return { points: [], skipped, message: `单位不一致（${[...units].sort().join("、")}），无法混合统计` };
+    return { points: [], skipped, skippedDetail, message: `单位不一致（${[...units].sort().join("、")}），无法混合统计` };
   }
   if (query.goalUnit && units.size === 1 && !units.has(query.goalUnit)) {
     const allUnits = [...new Set([...units, query.goalUnit])].sort();
-    return { points: [], skipped, message: `单位不一致（${allUnits.join("、")}），无法混合统计` };
+    return { points: [], skipped, skippedDetail, message: `单位不一致（${allUnits.join("、")}），无法混合统计` };
   }
   const points = [...buckets].sort(([a], [b]) => a.localeCompare(b))
     .map(([date, values]) => ({ date, value: combine(values, query.aggregate) }));
+  const skippedText = formatSkipped(skippedDetail);
   if (!points.length && query.type !== "heatmap") {
-    return { points, skipped, message: `没有可绘制的数据，跳过 ${skipped} 个文件` };
+    return { points, skipped, skippedDetail, message: `没有可绘制的数据，${skippedText}` };
   }
   let streak = 0;
   const days = [...daily].sort();
-  for (let day = days.at(-1); daily.has(day); day = dayOffset(day, -1)) streak++;
+  const lastDate = days.at(-1);
+  for (let day = lastDate; day && daily.has(day); day = dayOffset(day, -1)) streak++;
+  const streakText = streak > 0 ? `连续 ${streak} 天（截至 ${lastDate}）` : "连续 0 天";
   const values = points.map(({ value }) => value);
   const summary = values.length
-    ? `最小 ${Math.min(...values)} · 最大 ${Math.max(...values)} · 平均 ${Number(combine(values, "avg").toFixed(2))} · 连续 ${streak} 天 · 跳过 ${skipped} 个文件`
-    : `没有可绘制的数据 · 跳过 ${skipped} 个文件`;
+    ? `最小 ${Math.min(...values)} · 最大 ${Math.max(...values)} · 平均 ${Number(combine(values, "avg").toFixed(2))} · ${streakText} · ${skippedText}`
+    : `没有可绘制的数据 · ${skippedText}`;
   const chart = query.type === "heatmap"
     ? heatmap(points, first ?? points[0]?.date ?? today, today, query.field)
     : xyChart(query, points);
-  return { chart, points, skipped, summary };
+  return { chart, points, skipped, skippedDetail, summary };
 }

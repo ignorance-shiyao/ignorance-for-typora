@@ -543,3 +543,178 @@ test("0.1.1：外部修改已索引笔记内容后，未重建前沿用缓存，
   const afterRebuild = await index.state();
   assert.equal(afterRebuild.records[0].body, "# 甲\n外部修改后的内容");
 });
+
+test("0.2.0：任务侧栏支持逾期/今天/未来七天/无日期切换并显示逾期数量，窄宽度下折叠元信息", async () => {
+  const css = await readFile(new URL(WORKSPACE + "views/tasks.css", import.meta.url), "utf8");
+  assert.match(css, /@media\s*\(max-width:\s*420px\)/, "窄侧栏应有响应式媒体查询");
+  assert.doesNotMatch(css, /border-(?:left|right):\s*[2-9]px/, "不得使用单侧粗色条");
+
+  const { sidebarTasks } = await import(WORKSPACE + "index/tasks.js");
+  const { parseVaultNote } = await import(WORKSPACE + "core/parse.js");
+  const sample = [
+    parseVaultNote("甲.md", "- [ ] 逾期项 📅 2026-11-20 ⏫\n- [ ] 今天项 📅 2026-11-22\n- [ ] 无日期项"),
+  ];
+  const weekModel = sidebarTasks(sample, "2026-11-22");
+  const storage = new Map([["detail-contexts", { "blk-1": { updated: Date.now(), week: weekModel } }]]);
+  const makeNode = (tag) => {
+    const node = {
+      tag,
+      className: "",
+      textContent: "",
+      attrs: {},
+      listeners: {},
+      children: [],
+      hasAttribute: () => false,
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+      replaceChildren(...items) { this.children = [...items]; },
+      append(...items) { this.children.push(...items); },
+      click() { for (const fn of this.listeners.click ?? []) fn(); },
+    };
+    return node;
+  };
+  const output = makeNode("main");
+  let onDoc;
+  const sdk = {
+    storage: {
+      get: async (k) => storage.get(k),
+      set: async (k, v) => { storage.set(k, v); },
+    },
+    onDocument: (fn) => { onDoc = fn; },
+    getState: async () => undefined,
+    setState: async () => {},
+  };
+  const context = {
+    window: { typora: { view: sdk }, addEventListener() {} },
+    document: {
+      hidden: false,
+      querySelector: () => output,
+      createElement: makeNode,
+      createTextNode: (text) => ({ nodeType: 3, textContent: text }),
+      addEventListener() {},
+    },
+    setInterval: () => 1,
+    clearInterval() {},
+  };
+  runInNewContext(await readFile(new URL(WORKSPACE + "views/tasks.js", import.meta.url), "utf8"), context);
+  onDoc({ blocks: [{ id: "blk-1" }] });
+  await delay(30);
+
+  const tablist = output.children.find((node) => node.attrs?.role === "tablist");
+  assert.ok(tablist, "侧栏顶部应渲染标签切换栏");
+  const tabs = tablist.children;
+  const overdueTab = tabs.find((b) => b.textContent.includes("逾期") && b.attrs?.["data-tab"] === "overdue");
+  assert.ok(overdueTab, "应有逾期标签");
+  assert.match(overdueTab.textContent, /1/, "有逾期时应显示逾期数量");
+  const noneTab = tabs.find((b) => b.attrs?.["data-tab"] === "none");
+  assert.ok(noneTab, "应有无日期标签");
+  noneTab.click();
+  await delay(10);
+  const allText = JSON.stringify(output);
+  assert.match(allText, /无日期项/);
+  assert.doesNotMatch(allText, /逾期项/);
+});
+
+test("0.2.0：搜索视图支持方向键选择、回车展开、Esc 清空、切回保留词、同名目录与一键复制路径", async () => {
+  const storage = new Map();
+  let savedState = { query: "发布" };
+  const copied = [];
+  const makeNode = (tag) => {
+    const node = {
+      tag,
+      className: "",
+      textContent: "",
+      value: "",
+      hidden: false,
+      attrs: {},
+      listeners: {},
+      children: [],
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+      replaceChildren(...items) { this.children = [...items]; },
+      append(...items) { this.children.push(...items); },
+      scrollIntoView() {},
+      focus() {},
+      click() { for (const fn of this.listeners.click ?? []) fn(); },
+      dispatch(type, event = {}) {
+        const ev = { preventDefault() {}, ...event };
+        for (const fn of this.listeners[type] ?? []) fn(ev);
+      },
+    };
+    return node;
+  };
+  const input = makeNode("input");
+  const matches = makeNode("div");
+  const docListeners = {};
+  let onDoc;
+  let pollFn;
+  const sdk = {
+    storage: {
+      get: async (k) => storage.get(k),
+      set: async (k, v) => { storage.set(k, v); },
+    },
+    getState: async () => savedState,
+    setState: async (next) => { savedState = next; },
+    onDocument: (fn) => { onDoc = fn; },
+    log() {},
+  };
+  const context = {
+    window: { typora: { view: sdk }, addEventListener() {} },
+    navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
+    document: {
+      querySelector: (sel) => (sel === "#query" ? input : matches),
+      createElement: makeNode,
+      addEventListener(type, fn) { (docListeners[type] ??= []).push(fn); },
+    },
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout() {},
+    setInterval: (fn) => { pollFn = fn; return 1; },
+    clearInterval() {},
+  };
+  runInNewContext(await readFile(new URL(WORKSPACE + "views/search.js", import.meta.url), "utf8"), context);
+  await delay(10);
+  assert.equal(input.value, "发布", "重新进入搜索视图时应恢复上次搜索词");
+
+  onDoc({ blocks: [{ id: "blk-s" }] });
+  await delay(10);
+  const req = storage.get("search-request-blk-s");
+  assert.equal(req?.query, "发布");
+  storage.set("search-response-blk-s", {
+    id: req.id,
+    results: [
+      { name: "计划", path: "项目A/计划.md", folder: "项目A", heading: "排期", snippet: [{ text: "发布", match: true }] },
+      { name: "计划", path: "项目B/计划.md", folder: "项目B", heading: "排期", snippet: [{ text: "发布", match: true }] },
+    ],
+  });
+  await pollFn();
+  await delay(10);
+
+  assert.equal(matches.children.length, 2);
+  assert.match(JSON.stringify(matches.children[0]), /项目A/, "同名笔记应直接显示区分目录");
+
+  // 方向键选中第 1 项，再向下到第 2 项，回车展开第 2 项路径
+  input.dispatch("keydown", { key: "ArrowDown" });
+  assert.equal(matches.children[0].attrs["aria-selected"], "true");
+  input.dispatch("keydown", { key: "ArrowDown" });
+  assert.equal(matches.children[1].attrs["aria-selected"], "true");
+  input.dispatch("keydown", { key: "Enter" });
+  const secondCode = matches.children[1].children.find((n) => n.tag === "code");
+  assert.equal(secondCode.hidden, false, "回车应展开当前选中项路径");
+
+  // 点击一键复制路径
+  const copyBtn = matches.children[1].children
+    .flatMap((n) => (n.children?.length ? n.children : [n]))
+    .find((n) => n.tag === "button" && n.textContent === "复制路径");
+  assert.ok(copyBtn, "应提供一键复制路径按钮");
+  copyBtn.click();
+  await delay(10);
+  assert.deepEqual(copied, ["项目B/计划.md"]);
+
+  // Esc 清空搜索词与结果
+  input.dispatch("keydown", { key: "Escape" });
+  assert.equal(input.value, "");
+  assert.equal(savedState.query, "");
+  assert.equal(matches.textContent, "请输入关键词");
+});

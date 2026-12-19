@@ -7,7 +7,7 @@ import { parseQuery, runQuery } from "./index/query.js";
 import { createRelations, noteRelations } from "./index/relations.js";
 import { createReview } from "./index/review-controller.js";
 import { registerSearch } from "./index/search-controller.js";
-import { parseTaskQuery, runTasks, weekTasks } from "./index/tasks.js";
+import { parseTaskQuery, runTasks, sidebarTasks } from "./index/tasks.js";
 import { parseTrack, runTrack } from "./index/track.js";
 
 let activeIndex;
@@ -44,7 +44,7 @@ export function activate(ctx) {
         detail.relations = path ? (noteRelations(graph, path) ?? null) : null;
       }
       if (activeDemands.week) {
-        detail.week = weekTasks(records);
+        detail.week = sidebarTasks(records);
       }
       if (activeDemands.review) {
         detail.review = await review.model(state);

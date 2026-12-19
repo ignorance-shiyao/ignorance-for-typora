@@ -36,15 +36,37 @@ function chartNode(markup, palette) {
   return document.importNode(chart, true);
 }
 
+let activeSvg;
+
+function adjustLabelSize(svg) {
+  if (!svg) return;
+  const viewWidth = Number(svg.getAttribute("width")) || 640;
+  const containerWidth = Number(output.clientWidth) || 0;
+  if (!containerWidth || containerWidth >= viewWidth) {
+    for (const label of svg.querySelectorAll("text")) label.setAttribute("font-size", "12");
+    return;
+  }
+  const scale = Math.max(0.45, containerWidth / viewWidth);
+  const size = String(Math.min(20, Math.round(12 / scale)));
+  for (const label of svg.querySelectorAll("text")) label.setAttribute("font-size", size);
+}
+
 function render(model) {
   output.replaceChildren();
+  activeSvg = undefined;
   if (model.indexWarning) output.append(indexWarningNode(model.indexWarning));
   if (model.chart) {
-    output.append(chartNode(model.chart), element("p", model.summary));
+    activeSvg = chartNode(model.chart);
+    adjustLabelSize(activeSvg);
+    output.append(activeSvg, element("p", model.summary));
   } else if (model.message) {
     output.append(element("p", model.message));
   }
   sdk.autoHeight();
+}
+
+if (typeof ResizeObserver === "function") {
+  new ResizeObserver(() => adjustLabelSize(activeSvg)).observe(output);
 }
 
 function snapshotRows(model) {

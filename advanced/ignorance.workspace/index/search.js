@@ -48,9 +48,45 @@ export function parseSearch(source) {
   return query;
 }
 
+function distinctFolders(records) {
+  const byName = new Map();
+  for (const note of records) {
+    if (!byName.has(note.name)) byName.set(note.name, []);
+    byName.get(note.name).push(note.path);
+  }
+  const folders = new Map();
+  for (const paths of byName.values()) {
+    if (paths.length <= 1) continue;
+    const dirs = paths.map((path) => {
+      const parts = path.split("/");
+      parts.pop();
+      return parts;
+    });
+    for (let i = 0; i < paths.length; i++) {
+      const mine = dirs[i];
+      if (!mine.length) {
+        folders.set(paths[i], "/");
+        continue;
+      }
+      let chosen = mine.join("/");
+      for (let depth = 1; depth <= mine.length; depth++) {
+        const suffix = mine.slice(-depth).join("/");
+        const unique = dirs.every((other, j) => j === i || other.slice(-depth).join("/") !== suffix);
+        if (unique) {
+          chosen = suffix;
+          break;
+        }
+      }
+      folders.set(paths[i], chosen);
+    }
+  }
+  return folders;
+}
+
 export function createSearchIndex(records) {
   const postings = new Map();
   const wordsByLength = new Map();
+  const folders = distinctFolders(records);
   const documents = records.map((note, id) => {
     const headings = note.headings.map(({ text }) => text).join(" ");
     const body = terms(note.body);
@@ -75,7 +111,7 @@ export function createSearchIndex(records) {
     };
   });
   const averageLength = documents.reduce((sum, doc) => sum + doc.length, 0) / documents.length || 1;
-  return { documents, postings, wordsByLength, averageLength, alternatives: new Map() };
+  return { documents, postings, wordsByLength, averageLength, alternatives: new Map(), folders };
 }
 
 function distance(first, second, limit) {
@@ -180,5 +216,9 @@ export function searchNotes(index, query, limit = 30) {
   }
   hits.sort((a, b) => b.score - a.score || collator.compare(a.note.path, b.note.path));
   const keywords = [...query.required, ...query.phrases, ...expansions.flatMap((matches) => matches.map(([word]) => word))];
-  return hits.slice(0, limit).map(({ note, score }) => ({ ...excerpt(note, keywords), score }));
+  return hits.slice(0, limit).map(({ note, score }) => ({
+    ...excerpt(note, keywords),
+    folder: index.folders?.get(note.path) ?? "",
+    score,
+  }));
 }

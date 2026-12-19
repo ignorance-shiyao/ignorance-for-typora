@@ -15,6 +15,11 @@ function choice(options, key, values, fallback) {
   return option.value;
 }
 
+function calendarWeekRange(today) {
+  const monday = dayOffset(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
+  return [monday, dayOffset(monday, 6)];
+}
+
 function duePredicate(option) {
   if (!option) return () => true;
   const { value, line } = option;
@@ -24,11 +29,16 @@ function duePredicate(option) {
     case "week":
     case "this-week":
     case "next-7d": return (date, today) => Boolean(date && date >= today && date <= dayOffset(today, 6));
+    case "calendar-week": return (date, today) => {
+      if (!date) return false;
+      const [monday, sunday] = calendarWeekRange(today);
+      return date >= monday && date <= sunday;
+    };
     case "none": return (date) => !date;
   }
   const relative = /^(before|after|on)\s+today(?:\s*([+-])\s*(\d+)d)?$/.exec(value);
   const explicit = /^(before|after|on)\s+(\d{4}-\d{2}-\d{2})$/.exec(value);
-  if (!relative && !calendarDate(explicit?.[2])) throw queryError(line, "due 需要日期条件、overdue、today、next-7d、this-week 或 none");
+  if (!relative && !calendarDate(explicit?.[2])) throw queryError(line, "due 需要日期条件、overdue、today、next-7d、this-week、calendar-week 或 none");
   const operator = relative?.[1] ?? explicit[1];
   return (date, today) => {
     if (!date) return false;
@@ -85,6 +95,29 @@ export function runTasks(query, notes, today = localToday()) {
 }
 
 const WEEK = parseTaskQuery("status: open\ndue: this-week\nsort: due");
+const OVERDUE = parseTaskQuery("status: open\ndue: overdue\nsort: due");
+const TODAY = parseTaskQuery("status: open\ndue: today\nsort: due");
+const NONE = parseTaskQuery("status: open\ndue: none\nsort: file");
+const OVERDUE_AND_WEEK = parseTaskQuery("status: open\ndue: before today + 7d\nsort: due");
+
 export function weekTasks(notes, today) {
   return runTasks(WEEK, notes, today);
+}
+
+export function sidebarTasks(notes, today) {
+  const views = {
+    default: runTasks(OVERDUE_AND_WEEK, notes, today),
+    overdue: runTasks(OVERDUE, notes, today),
+    today: runTasks(TODAY, notes, today),
+    week: runTasks(WEEK, notes, today),
+    none: runTasks(NONE, notes, today),
+  };
+  const counts = {
+    default: views.default.count,
+    overdue: views.overdue.count,
+    today: views.today.count,
+    week: views.week.count,
+    none: views.none.count,
+  };
+  return { ...views.default, views, counts };
 }
