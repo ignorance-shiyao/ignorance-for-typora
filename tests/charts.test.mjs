@@ -149,3 +149,25 @@ test("area and donut render through existing line and pie paths", () => {
   assert.match(renderChartSvg(parseChart("type: area\nA, 1\nB, 2"), light), /fill-opacity="0.14"/);
   assert.match(renderChartSvg(parseChart("type: donut\n甲, 3\n乙, 1"), light), /甲 75%/);
 });
+
+test("chart snippets cover all eight chart types and render valid SVGs", async () => {
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const { CHART_TYPES, requestedChartType } = await import("../advanced/ignorance.advanced/slides/chart-source.js");
+  const dir = new URL("../advanced/ignorance.advanced/snippets/", import.meta.url);
+  const found = new Set();
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".md")) continue;
+    const raw = readFileSync(new URL(name, dir), "utf8");
+    const prefix = /^  prefix:\s*(chart-[a-z]+)\s*$/m.exec(raw)?.[1];
+    if (!prefix) continue;
+    const fence = /```chart\n([\s\S]*?)\n```/.exec(raw)?.[1];
+    assert.ok(fence, `${name} should contain a chart code fence`);
+    const expanded = fence.replace(/\{\{\d+:([^}]+)\}\}/g, "$1");
+    const type = requestedChartType(expanded).toLowerCase();
+    assert.equal(`chart-${type}`, prefix, `${name} prefix should match chart type`);
+    const svg = parse(renderChartSvg(parseChart(expanded), light));
+    assert.ok(svg.length > 100, name);
+    found.add(type);
+  }
+  assert.deepEqual([...found].sort(), [...CHART_TYPES].sort());
+});
