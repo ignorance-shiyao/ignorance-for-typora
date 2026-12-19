@@ -137,6 +137,17 @@ test("state: unsupported composite states and invalid syntax fail readably", () 
   assert.throws(() => parseState("stateDiagram-v2"), /没有状态或转移/);
 });
 
+test("state: self-loops in LR layout stay inside the SVG viewBox and support dark theme", () => {
+  const dark = { dark: true, accent: "#6F9AF4", foreground: "#E5E9F0", background: "#0F172A", border: "#334155" };
+  const svg = renderStateSvg("stateDiagram-v2\n  direction LR\n  [*] --> Run\n  Run --> Run : 重试一次", dark);
+  const [w] = /viewBox="0 0 (\d+)/.exec(svg).slice(1).map(Number);
+  const xs = [...svg.matchAll(/ C?(\d+(?:\.\d+)?),/g)].map((m) => Number(m[1]));
+  assert.ok(Math.max(...xs) < w, `self-loop path max x (${Math.max(...xs)}) should fit inside viewBox width (${w})`);
+  const labelRect = /<rect x="(\d+(?:\.\d+)?)" y="[^"]+" width="(\d+(?:\.\d+)?)" height="20"/.exec(svg);
+  assert.ok(labelRect);
+  assert.ok(Number(labelRect[1]) + Number(labelRect[2]) <= w, `label box should fit inside viewBox width (${w})`);
+});
+
 test("classDiagram: parses classes, stereotypes, members and relations and renders UML boxes", () => {
   const src = `classDiagram
   class Document {
@@ -173,6 +184,17 @@ test("classDiagram: unbalanced braces and invalid syntax fail readably", () => {
   assert.throws(() => parseClassDiagram("classDiagram\n  }"), /多出一个/);
   assert.throws(() => parseClassDiagram("classDiagram\n  A ??? B"), /无法解析类图/);
   assert.throws(() => parseClassDiagram("classDiagram"), /没有类或关系/);
+});
+
+test("classDiagram: supports inline empty class blocks, self-relations without crossing box, and dark theme", () => {
+  const dark = { dark: true, accent: "#6F9AF4", foreground: "#E5E9F0", background: "#0F172A", border: "#334155" };
+  const g = parseClassDiagram("classDiagram\n  class Empty {}\n  class Node {\n    +id\n  }\n  Node --> Node : parent");
+  assert.equal(g.classes.length, 2);
+  const svg = renderClassSvg("classDiagram\n  class Node {\n    +id\n  }\n  Node --> Node : parent", dark);
+  assert.match(svg, /C[\d.]+,[\d.]+ [\d.]+,[\d.]+ [\d.]+,[\d.]+/);
+  const [w] = /viewBox="0 0 (\d+)/.exec(svg).slice(1).map(Number);
+  const xs = [...svg.matchAll(/ C?(\d+(?:\.\d+)?),/g)].map((m) => Number(m[1]));
+  assert.ok(Math.max(...xs) < w, `self-relation max x (${Math.max(...xs)}) should fit inside viewBox width (${w})`);
 });
 
 test("dispatcher: routes by diagram type and rejects the rest", () => {

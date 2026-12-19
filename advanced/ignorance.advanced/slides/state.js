@@ -126,8 +126,12 @@ export function renderStateSvg(source, theme) {
   const gapMain = lr ? 88 : 68;
   const gapCross = 36;
   const pad = 42;
-  const hasBackOrLoop = edges.some((e) => e.from === e.to || back.has(`${e.from}->${e.to}`) || (rank.get(e.to) <= rank.get(e.from)));
-  const extraCross = hasBackOrLoop ? 56 : 0;
+  const selfLoops = edges.filter((e) => e.from === e.to);
+  const hasBackEdge = edges.some((e) => e.from !== e.to && (back.has(`${e.from}->${e.to}`) || (rank.get(e.to) <= rank.get(e.from))));
+  const extraCross = hasBackEdge ? 56 : 0;
+  const selfLoopRightExtra = selfLoops.length
+    ? 52 + Math.ceil(Math.max(0, ...selfLoops.map((e) => (e.label ? textWidth(e.label, 14) / 2 + 12 : 0))))
+    : 0;
 
   const layerMain = layers.map((group) => Math.max(...group.map((n) => (lr ? dims.get(n.id).w : dims.get(n.id).h))));
   const layerCross = layers.map((group) => group.reduce((sum, n) => sum + (lr ? dims.get(n.id).h : dims.get(n.id).w), 0) + (group.length - 1) * gapCross);
@@ -153,7 +157,7 @@ export function renderStateSvg(source, theme) {
     cursor += span + gapMain;
   });
 
-  const width = Math.ceil((lr ? totalMain : totalCross + extraCross) + pad * 2);
+  const width = Math.ceil((lr ? totalMain + selfLoopRightExtra : totalCross + Math.max(extraCross, selfLoopRightExtra)) + pad * 2);
   const height = Math.ceil((lr ? totalCross + extraCross : totalMain) + pad * 2);
   const f = (v) => Math.round(v * 10) / 10;
   const out = [];

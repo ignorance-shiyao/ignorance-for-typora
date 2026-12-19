@@ -7,6 +7,7 @@ const ID = "[A-Za-z0-9_\\u4e00-\\u9fff-]+";
 const HEAD = /^classDiagram$/i;
 const DIR = /^direction\s+(LR|TB|TD)$/i;
 const CLASS_BLOCK = new RegExp(`^class\\s+(${ID})\\s*\\{$`);
+const CLASS_EMPTY = new RegExp(`^class\\s+(${ID})\\s*\\{\\s*\\}$`);
 const CLASS_BARE = new RegExp(`^class\\s+(${ID})$`);
 const STEREO_INLINE = new RegExp(`^<<([^>]+)>>\\s+(${ID})$`);
 const STEREO_ONLY = /^<<([^>]+)>>$/;
@@ -71,6 +72,8 @@ export function parseClassDiagram(source) {
     let m;
     if ((m = DIR.exec(line))) {
       dir = m[1].toUpperCase() === "LR" ? "LR" : "TD";
+    } else if ((m = CLASS_EMPTY.exec(line))) {
+      ensure(m[1]);
     } else if ((m = CLASS_BLOCK.exec(line))) {
       current = ensure(m[1]);
     } else if ((m = CLASS_BARE.exec(line))) {
@@ -134,10 +137,10 @@ export function renderClassSvg(source, theme) {
 
   const dims = new Map();
   for (const cls of classes) {
-    const headerLines = cls.stereotype ? [cls.stereotype.length + 4, textWidth(cls.name, 17)] : [0, textWidth(cls.name, 17)];
+    const titleW = textWidth(cls.name, 17);
     const stereoW = cls.stereotype ? textWidth(`<<${cls.stereotype}>>`, 13) : 0;
     const memberW = [...cls.fields, ...cls.methods].reduce((max, line) => Math.max(max, textWidth(line, 14)), 0);
-    const w = Math.max(132, Math.ceil(Math.max(headerLines[1], stereoW, memberW) + 32));
+    const w = Math.max(132, Math.ceil(Math.max(titleW, stereoW, memberW) + 32));
     const headH = cls.stereotype ? 54 : 38;
     const fieldsH = cls.fields.length ? cls.fields.length * 20 + 14 : 0;
     const methodsH = cls.methods.length ? cls.methods.length * 20 + 14 : 0;
@@ -177,7 +180,11 @@ export function renderClassSvg(source, theme) {
     cursor += span + gapMain;
   });
 
-  const width = Math.ceil((lr ? totalMain : totalCross) + pad * 2);
+  const selfRelations = relations.filter((r) => r.from === r.to);
+  const selfRightExtra = selfRelations.length
+    ? 52 + Math.ceil(Math.max(0, ...selfRelations.map((r) => (r.label ? textWidth(r.label, 13) / 2 + 12 : 0))))
+    : 0;
+  const width = Math.ceil((lr ? totalMain + selfRightExtra : totalCross + selfRightExtra) + pad * 2);
   const height = Math.ceil((lr ? totalCross : totalMain) + pad * 2);
   const f = (v) => Math.round(v * 10) / 10;
   const out = [];
@@ -200,8 +207,19 @@ export function renderClassSvg(source, theme) {
     let sy;
     let ex;
     let ey;
+    let lx;
+    let ly;
     let d;
-    if (lr && !sameRank) {
+    if (r.from === r.to) {
+      sx = a.x + a.w;
+      sy = a.y + a.h * 0.32;
+      ex = a.x + a.w;
+      ey = a.y + a.h * 0.68;
+      const ox = sx + 44;
+      d = `M${f(sx)},${f(sy)} C${f(ox)},${f(sy - 18)} ${f(ox)},${f(ey + 18)} ${f(ex)},${f(ey)}`;
+      lx = ox + 4;
+      ly = (sy + ey) / 2;
+    } else if (lr && !sameRank) {
       const forward = a.x <= b.x;
       sx = forward ? a.x + a.w : a.x;
       sy = a.y + a.h / 2;
@@ -228,8 +246,8 @@ export function renderClassSvg(source, theme) {
     const dash = r.dashed ? ` stroke-dasharray="6 5"` : "";
     out.push(`<path d="${d}" fill="none" stroke="${c.line}" stroke-width="1.8"${dash}${markerAttr(r.start, "marker-start")}${markerAttr(r.end, "marker-end")}/>`);
     if (r.label) {
-      const lx = (sx + ex) / 2;
-      const ly = (sy + ey) / 2 - 6;
+      lx ??= (sx + ex) / 2;
+      ly ??= (sy + ey) / 2 - 6;
       const lw = Math.ceil(textWidth(r.label, 13) + 12);
       out.push(`<rect x="${f(lx - lw / 2)}" y="${f(ly - 10)}" width="${lw}" height="18" rx="4" fill="${c.bg}" opacity="0.92"/>`);
       out.push(`<text x="${f(lx)}" y="${f(ly + 3)}" font-size="13" fill="${c.muted}" text-anchor="middle">${esc(r.label)}</text>`);
