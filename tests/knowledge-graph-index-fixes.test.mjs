@@ -114,3 +114,93 @@ test("an open tab whose file is not on disk is not added to the index", async ()
   await index.updateCurrent();
   assert.equal((await index.state()).records.length, 1);
 });
+
+test("host 5,000-file cap warns even when all 5,000 are notes, without blocking new notes", async () => {
+  const files = Object.fromEntries(notes(5000).map((f) => [f, "# 合成"]));
+  const { api } = memoryApi(ROOT, files);
+  const toasts = [];
+  api.ui.toast = async (msg) => { toasts.push(msg); };
+  const result = await scanNotes(api.workspace, ROOT, undefined, { hash });
+  assert.equal(result.hostLimit, true);
+  assert.equal(result.limit, false);
+
+  const index = createIndex(api);
+  await index.rebuild();
+  assert.ok(toasts.some((m) => m.includes("Typora 最多返回 5,000 个文件，部分笔记可能未索引")), `应提示宿主 5,000 文件上限，实际：${toasts.join(" | ")}`);
+});
+
+test("host 5,000-file cap warns when attachments + notes reach 5,000, and stays silent at 4,999", async () => {
+  const assets = Array.from({ length: 4000 }, (_, i) => [`${ROOT}/assets/a${i}.png`, ""]);
+  const mds = notes(1000).map((f) => [f, "# 合成"]);
+  const { api } = memoryApi(ROOT, Object.fromEntries([...assets, ...mds]));
+  const toasts = [];
+  api.ui.toast = async (msg) => { toasts.push(msg); };
+  const index = createIndex(api);
+  const built = await index.rebuild();
+  assert.equal(built.entries.length, 1000);
+  assert.equal(built.hostLimit, true);
+  assert.equal(built.limit, false);
+  assert.ok(toasts.some((m) => m.includes("Typora 最多返回 5,000 个文件，部分笔记可能未索引")));
+
+  const below = await scanNotes(fsFor(notes(4999)), ROOT, undefined, { hash });
+  assert.equal(below.hostLimit, false);
+  assert.equal(below.limit, false);
+});
+
+test("continuous edits do not rewrite the main index file repeatedly, yet update state and survive restart", async () => {
+  const disk = new Map([
+    [`${ROOT}/a.md`, "# 甲"],
+    [`${ROOT}/b.md`, "# 乙"],
+  ]);
+  const kv = new Map();
+  const blobs = new Map();
+  let mainWrites = 0;
+  let active = `${ROOT}/a.md`;
+  let markdown = "# 甲";
+  const api = {
+    workspace: { folders: async () => [ROOT], listFiles: async () => [...disk.keys()], readFile: async (f) => disk.get(f) },
+    document: { info: async () => (active ? { path: active } : null) },
+    editor: { getMarkdown: async () => markdown },
+    settings: { get: () => "" },
+    storage: {
+      get: async (k) => kv.get(k),
+      set: async (k, v) => { kv.set(k, v); },
+      remove: async (k) => { kv.delete(k); },
+      files: {
+        list: async () => [...blobs].map(([path, v]) => ({ path, size: v.length, mtime: 0 })),
+        readText: async (k) => blobs.get(k),
+        write: async (k, v) => {
+          if (/^index-.+\.json$/.test(k)) mainWrites++;
+          blobs.set(k, v);
+        },
+        delete: async (k) => { blobs.delete(k); },
+      },
+    },
+    runtime: { lock: async (_k, work) => work() },
+    ui: { toast: async () => {} },
+  };
+
+  const index = createIndex(api, { flushDelayMs: 60 });
+  await index.rebuild();
+  assert.equal(mainWrites, 1);
+
+  // Simulate 20 rapid edits while typing
+  for (let i = 1; i <= 20; i++) {
+    markdown = `# 甲\n\n编辑 ${i} [[b]]`;
+    await index.updateCurrent();
+  }
+  assert.equal(mainWrites, 1, "连续编辑期间不得反复重写主缓存文件");
+  const liveState = await index.state();
+  const noteA = liveState.records.find((r) => r.path === "a.md");
+  assert.ok(noteA.links.some((l) => l.target === "b"), "图谱索引应立即可见新链接");
+
+  // Simulate restart before flush completes: disk contents remain intact
+  const restarted = createIndex(api, { flushDelayMs: 60 });
+  const afterRestart = await restarted.state();
+  assert.equal(afterRestart.records.length, 2);
+  assert.ok(afterRestart.records.some((r) => r.path === "b.md"));
+
+  // Wait for debounced flush -> main cache written at most once
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(mainWrites, 2, "停止输入后应最多合并写入主缓存 1 次");
+});

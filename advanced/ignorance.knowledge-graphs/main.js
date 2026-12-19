@@ -54,8 +54,14 @@ export function activate(ctx) {
       revision = state.revision;
     }
     const path = relativePath(state.root, currentPath);
+    const aiMaxChars = Math.max(20, Math.min(12000, Math.round(Number(typora.settings.get("graphAiMaxChars")) || 3000)));
+    let aiModel = "";
+    if (typora.settings.get("graphAi") === true && typora.ai?.status) {
+      try { aiModel = (await typora.ai.status())?.model ?? ""; } catch { aiModel = ""; }
+    }
     try {
-      return { graph: await shareGlobal(graphModel(relationshipIndex, path), state.scope) };
+      const payload = await shareGlobal(graphModel(relationshipIndex, path), state.scope);
+      return { graph: { ...payload, revision: state.revision, aiModel, aiMaxChars } };
     } catch (error) {
       return { graph: { error: `无法加载图谱：${error.message}` } };
     }
@@ -64,7 +70,7 @@ export function activate(ctx) {
   const refreshTimer = setInterval(() => void graphRefresh.poll().catch((error) => typora.ui.toast(`刷新图谱失败：${error.message}`)), 400);
   const graphAi = createGraphAi(typora, index);
   const aiTimer = setInterval(() => void graphAi.poll().catch((error) => typora.ui.toast(`图谱整理失败：${error.message}`)), 400);
-  ctx.subscriptions.push({ dispose() { clearInterval(refreshTimer); clearInterval(aiTimer); } });
+  ctx.subscriptions.push({ dispose() { clearInterval(refreshTimer); clearInterval(aiTimer); index.dispose?.(); } });
   const report = (error) => typora.ui.toast(`图谱索引失败：${error.message}`);
   // Typora only reports edits in the tab that was open when the extension started, so check the current note on a timer too.
   let lastCurrentError = "";

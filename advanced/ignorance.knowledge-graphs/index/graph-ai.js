@@ -1,8 +1,12 @@
 import { createRelations } from "./relations.js";
+import { contentHash } from "./scan.js";
 
 export const AI_PREFIX = "graph-ai-";
 export const AI_DONE = "graph-ai-done";
+export const AI_INFLIGHT = "graph-ai-inflight";
 const TIMEOUT = 120_000;
+const STALE_MS = 35_000;
+const HEARTBEAT_MS = 10_000;
 const KEPT_RESPONSES = 16;
 const CANDIDATES = 40;
 const MAX_SUMMARY = 120;
@@ -140,10 +144,10 @@ export function parseReply(raw, allowed) {
   };
 }
 
-export function createGraphAi(api, index) {
+export function createGraphAi(api, index, { staleMs = STALE_MS, heartbeatMs = HEARTBEAT_MS } = {}) {
   let running = false;
 
-  async function answer(request) {
+  async function prepare(request) {
     if (api.settings.get("graphAi") !== true) throw new Error("未开启模型整理，请在扩展设置中打开");
     if (!api.ai) throw new Error("当前扩展没有模型权限");
     const status = await api.ai.status();
@@ -168,35 +172,109 @@ export function createGraphAi(api, index) {
       candidates = selectCandidates(records, target, createRelations(records));
       prompt = notePrompt(target, candidates, maxChars);
     }
-    const reply = await api.ai.complete({ system: SYSTEM, prompt, maxTokens: 800 });
-    return { result: parseReply(reply, new Set(candidates.map(({ path }) => path))), model: status.model ?? "" };
+    const model = status.model ?? "";
+    const inputHash = await contentHash(JSON.stringify([request.scope, request.kind, model, maxChars, prompt]));
+    return { prompt, candidates, model, inputHash };
+  }
+
+  async function writeDone(keys, outcome) {
+    const now = Date.now();
+    await api.storage.update(AI_DONE, (previous) => {
+      const kept = Object.entries(previous ?? {})
+        .filter(([id, item]) => !keys.includes(id) && now - item.at < TIMEOUT)
+        .slice(-Math.max(0, KEPT_RESPONSES - keys.length));
+      return Object.fromEntries([...kept, ...keys.map((id) => [id, { ...outcome, at: now }])]);
+    });
+  }
+
+  async function processRequest(key) {
+    let request;
+    let prep;
+    let prepError;
+    await api.runtime.lock(key, async () => {
+      request = await api.storage.get(key);
+      if (!request) return;
+      if (Date.now() - request.at > TIMEOUT) {
+        await api.storage.remove(key);
+        request = undefined;
+        return;
+      }
+      await api.storage.remove(key);
+    });
+    if (!request) return;
+
+    try {
+      prep = await prepare(request);
+    } catch (error) {
+      prepError = error;
+    }
+    if (prepError) {
+      await writeDone([key], { error: prepError.message });
+      return;
+    }
+
+    const { prompt, candidates, model, inputHash } = prep;
+    let shouldCall = false;
+    await api.runtime.lock(`graph-ai-dedup:${inputHash}`, async () => {
+      const now = Date.now();
+      await api.storage.update(AI_INFLIGHT, (previous) => {
+        const next = Object.fromEntries(
+          Object.entries(previous ?? {}).filter(([, item]) => item.state === "running" && now - (item.heartbeatAt ?? item.startedAt) < staleMs),
+        );
+        const existing = next[inputHash];
+        if (existing) {
+          if (!existing.waiters.includes(key)) existing.waiters = [...existing.waiters, key];
+          shouldCall = false;
+        } else {
+          next[inputHash] = { state: "running", startedAt: now, heartbeatAt: now, waiters: [key] };
+          shouldCall = true;
+        }
+        return next;
+      });
+    });
+
+    if (!shouldCall) return;
+
+    const beat = setInterval(() => {
+      void api.runtime.lock(`graph-ai-dedup:${inputHash}`, async () => {
+        await api.storage.update(AI_INFLIGHT, (previous) => {
+          const entry = previous?.[inputHash];
+          if (!entry || entry.state !== "running") return previous ?? {};
+          return { ...previous, [inputHash]: { ...entry, heartbeatAt: Date.now() } };
+        });
+      }).catch(() => {});
+    }, heartbeatMs);
+    beat.unref?.();
+
+    let outcome;
+    try {
+      const reply = await api.ai.complete({ system: SYSTEM, prompt, maxTokens: 800 });
+      outcome = { result: parseReply(reply, new Set(candidates.map(({ path }) => path))), model, inputHash };
+    } catch (error) {
+      outcome = { error: error.message };
+    } finally {
+      clearInterval(beat);
+    }
+
+    let waiters = [key];
+    await api.runtime.lock(`graph-ai-dedup:${inputHash}`, async () => {
+      await api.storage.update(AI_INFLIGHT, (previous) => {
+        const next = { ...(previous ?? {}) };
+        if (next[inputHash]?.waiters?.length) waiters = next[inputHash].waiters;
+        delete next[inputHash];
+        return next;
+      });
+    });
+    await writeDone(waiters, outcome);
   }
 
   async function poll() {
     if (running) return;
     running = true;
     try {
-      const keys = (await api.storage.keys()).filter((key) => key.startsWith(AI_PREFIX) && key !== AI_DONE);
+      const keys = (await api.storage.keys()).filter((key) => key.startsWith(AI_PREFIX) && key !== AI_DONE && key !== AI_INFLIGHT);
       for (const key of keys) {
-        await api.runtime.lock(key, async () => {
-          const request = await api.storage.get(key);
-          if (!request) return;
-          if (Date.now() - request.at > TIMEOUT) {
-            await api.storage.remove(key);
-            return;
-          }
-          let outcome;
-          try {
-            outcome = await answer(request);
-          } catch (error) {
-            outcome = { error: error.message };
-          }
-          await api.storage.update(AI_DONE, (previous) => {
-            const kept = Object.entries(previous ?? {}).filter(([id, item]) => id !== key && Date.now() - item.at < TIMEOUT).slice(-KEPT_RESPONSES);
-            return Object.fromEntries([...kept, [key, { ...outcome, at: Date.now() }]]);
-          });
-          await api.storage.remove(key);
-        });
+        await processRequest(key);
       }
     } finally {
       running = false;

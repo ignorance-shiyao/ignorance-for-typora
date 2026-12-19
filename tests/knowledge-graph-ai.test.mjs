@@ -146,3 +146,97 @@ test("in a large vault, terms found in most notes do not count as shared", () =>
   assert.equal(picked[0], "库/3.md");
   assert.equal(picked.length, 1);
 });
+
+test("deduplicates concurrent and post-timeout requests for identical input, allows retry after error, and recovers after restart", async () => {
+  let resolveCall;
+  let calls = 0;
+  const store = new Map();
+  const locks = new Map();
+  const lock = async (key, work) => {
+    const prev = locks.get(key) ?? Promise.resolve();
+    let release;
+    const next = new Promise((r) => { release = r; });
+    locks.set(key, prev.then(() => next));
+    await prev;
+    try { return await work(); } finally { release(); }
+  };
+  const makeApi = () => ({
+    settings: { get: (k) => ({ graphAi: true, graphAiMaxChars: 500 })[k] },
+    ai: {
+      status: async () => ({ ready: true, model: "model-v1" }),
+      complete: async () => {
+        calls++;
+        return new Promise((r) => { resolveCall = r; });
+      },
+    },
+    storage: {
+      keys: async () => [...store.keys()],
+      get: async (k) => store.get(k),
+      set: async (k, v) => { store.set(k, v); },
+      remove: async (k) => { store.delete(k); },
+      update: async (k, fn) => { store.set(k, fn(store.get(k))); },
+    },
+    runtime: { lock },
+  });
+  const index = { state: async () => ({ status: "ready", scope: "s", records: notes }) };
+
+  // Two workers (simulating two windows) receive identical requests concurrently -> only 1 model call
+  const worker1 = createGraphAi(makeApi(), index, { staleMs: 80, heartbeatMs: 25 });
+  const worker2 = createGraphAi(makeApi(), index, { staleMs: 80, heartbeatMs: 25 });
+  request(store, "w1", { kind: "note", path: "写作/星河.md" });
+  request(store, "w2", { kind: "note", path: "写作/星河.md" });
+  const p1 = worker1.poll();
+  await new Promise((r) => setTimeout(r, 15));
+  const p2 = worker2.poll();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(calls, 1, "双窗口同时点击同一笔记只能调用一次模型");
+
+  // Re-clicking while still running (e.g. after frontend wait timeout) must not start a second call
+  request(store, "w3", { kind: "note", path: "写作/星河.md" });
+  await worker2.poll();
+  assert.equal(calls, 1, "运行中再次点击不得增加模型调用");
+
+  resolveCall('{"summary":"航海","tags":["小说"],"related":[]}');
+  await Promise.all([p1, p2]);
+  assert.equal(response(store, "w1")?.result?.summary, "航海");
+  assert.equal(response(store, "w2")?.result?.summary, "航海");
+  assert.equal(response(store, "w3")?.result?.summary, "航海");
+
+  // Explicit error clears running state and allows immediate retry
+  let failOnce = true;
+  const retryApi = makeApi();
+  retryApi.ai.complete = async () => {
+    calls++;
+    if (failOnce) { failOnce = false; throw new Error("临时错误"); }
+    return '{"summary":"重试成功","tags":[],"related":[]}';
+  };
+  const retryWorker = createGraphAi(retryApi, { state: async () => ({ status: "ready", scope: "s2", records: notes }) }, { staleMs: 80, heartbeatMs: 25 });
+  store.set(`${AI_PREFIX}e1`, { at: Date.now(), scope: "s2", kind: "note", path: "写作/星河.md" });
+  await retryWorker.poll();
+  assert.equal(response(store, "e1")?.error, "临时错误");
+  store.set(`${AI_PREFIX}e2`, { at: Date.now(), scope: "s2", kind: "note", path: "写作/星河.md" });
+  await retryWorker.poll();
+  assert.equal(response(store, "e2")?.result?.summary, "重试成功");
+
+  // Stale running entry left behind by a crashed/restarted plugin does not stay stuck forever
+  store.set("graph-ai-inflight", {
+    "stale-only": { state: "running", startedAt: Date.now() - 10_000, heartbeatAt: Date.now() - 10_000, waiters: [] },
+  });
+  let afterRestartCalls = 0;
+  const freshApi = makeApi();
+  freshApi.ai.complete = async () => { afterRestartCalls++; return '{"summary":"恢复","tags":[],"related":[]}'; };
+  const freshWorker = createGraphAi(freshApi, { state: async () => ({ status: "ready", scope: "s3", records: notes }) }, { staleMs: 50, heartbeatMs: 20 });
+  // Simulate a crashed running record for the exact next request by pre-populating via a first hung call, then waiting past staleMs
+  let neverResolve;
+  const crashedApi = makeApi();
+  crashedApi.ai.complete = () => new Promise((r) => { neverResolve = r; });
+  const crashedWorker = createGraphAi(crashedApi, { state: async () => ({ status: "ready", scope: "s3", records: notes }) }, { staleMs: 50, heartbeatMs: 10_000 });
+  store.set(`${AI_PREFIX}c1`, { at: Date.now(), scope: "s3", kind: "note", path: "写作/星河.md" });
+  void crashedWorker.poll();
+  await new Promise((r) => setTimeout(r, 80));
+  store.set(`${AI_PREFIX}c2`, { at: Date.now(), scope: "s3", kind: "note", path: "写作/星河.md" });
+  await freshWorker.poll();
+  assert.equal(afterRestartCalls, 1, "插件重启且旧心跳超时后应能恢复而不是永久卡在运行中");
+  assert.equal(response(store, "c2")?.result?.summary, "恢复");
+  neverResolve?.("{}");
+});

@@ -4,14 +4,17 @@ import { cacheFile, loadIndex, saveIndex, storedFiles } from "./store.js";
 
 const MAX_CACHES = 5;
 const USED_KEY = "index-used";
+const DEFAULT_FLUSH_MS = 15_000;
 
-export function createIndex(api) {
+export function createIndex(api, { flushDelayMs = DEFAULT_FLUSH_MS } = {}) {
   const inFlight = new Map();
   const memory = new Map();
   const persisted = new Map();
   const listeners = new Set();
   const failed = new Set();
   const recordLists = new WeakMap();
+  const flushTimers = new Map();
+  let lastEdited;
 
   function exclusions() {
     return String(api.settings.get("excludeFolders") ?? "").split(/[,，\n]/);
@@ -33,6 +36,11 @@ export function createIndex(api) {
     return data;
   }
 
+  async function readLive(key) {
+    const data = await api.storage.get(key + "-live");
+    return data && typeof data === "object" ? data : {};
+  }
+
   // Typora counts every file of the extension against one quota, so caches of old workspaces are dropped.
   async function pruneCaches(key, keep = MAX_CACHES) {
     if (!api.storage.files.delete || !api.storage.files.list) return 0;
@@ -46,6 +54,8 @@ export function createIndex(api) {
     for (const file of stale) {
       await api.storage.files.delete(file);
       await api.storage.remove?.(file + "-revision");
+      await api.storage.remove?.(file + "-live");
+      await api.storage.remove?.(file + "-live-revision");
       delete used[file];
       persisted.delete(file);
     }
@@ -66,6 +76,90 @@ export function createIndex(api) {
     await api.storage.set(key + "-revision", data.revision);
     persisted.set(key, data);
     memory.delete(key);
+  }
+
+  function applyLive(existing, liveMap) {
+    const entries = existing.entries;
+    const liveKeys = Object.keys(liveMap);
+    if (!liveKeys.length) return entries.map(({ note, live }) => live ?? note);
+    const byPath = new Map();
+    const result = entries.map((item) => {
+      const overlay = liveMap[item.note.path];
+      byPath.set(item.note.path, true);
+      if (overlay && overlay.hash !== item.hash) return overlay.note;
+      return item.live ?? item.note;
+    });
+    if (!existing.limit) {
+      for (const path of liveKeys) {
+        if (!byPath.has(path) && liveMap[path]?.added) result.push(liveMap[path].note);
+      }
+    }
+    return result;
+  }
+
+  async function flushLive(key) {
+    const timer = flushTimers.get(key);
+    if (timer) {
+      clearTimeout(timer);
+      flushTimers.delete(key);
+    }
+    await api.runtime.lock(key, async () => {
+      const liveMap = await readLive(key);
+      const livePaths = Object.keys(liveMap);
+      if (!livePaths.length) return;
+      const existing = await readSnapshot(key);
+      if (!existing) return;
+      let changed = false;
+      const entries = [...existing.entries];
+      const byPath = new Map(entries.map((item, i) => [item.note.path, i]));
+      for (const path of livePaths) {
+        const overlay = liveMap[path];
+        const position = byPath.get(path);
+        if (position === undefined) {
+          if (existing.limit || !overlay?.added) continue;
+          entries.push({ hash: overlay.hash, note: overlay.note });
+          byPath.set(path, entries.length - 1);
+          changed = true;
+        } else {
+          const entry = { ...entries[position] };
+          if (overlay.hash === entry.hash) {
+            if (entry.live) {
+              delete entry.live;
+              delete entry.liveHash;
+              entries[position] = entry;
+              changed = true;
+            }
+          } else if (entry.liveHash !== overlay.hash) {
+            entry.live = overlay.note;
+            entry.liveHash = overlay.hash;
+            entries[position] = entry;
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        const updated = { ...existing, entries, revision: globalThis.crypto.randomUUID() };
+        try {
+          await writeSnapshot(key, updated);
+        } catch (error) {
+          await api.ui.toast(`索引缓存未写入：${error.message}`);
+          return;
+        }
+      }
+      await api.storage.remove?.(key + "-live");
+      await api.storage.remove?.(key + "-live-revision");
+    });
+  }
+
+  function scheduleFlush(key) {
+    const prev = flushTimers.get(key);
+    if (prev) clearTimeout(prev);
+    const timer = setTimeout(() => {
+      flushTimers.delete(key);
+      void flushLive(key).catch(() => {});
+    }, flushDelayMs);
+    timer.unref?.();
+    flushTimers.set(key, timer);
   }
 
   async function rebuild({ announce = false, expectedScope } = {}) {
@@ -95,12 +189,15 @@ export function createIndex(api) {
       let cacheError;
       try {
         await writeSnapshot(key, result);
+        await api.storage.remove?.(key + "-live");
+        await api.storage.remove?.(key + "-live-revision");
       } catch (error) {
         cacheError = error.message;
       }
       const elapsed = Math.round(performance.now() - started);
       const notices = [`已索引 ${result.entries.length} 个文件，${elapsed} 毫秒`];
       if (result.limit) notices.push("笔记超过 5,000 篇，只索引前 5,000 篇");
+      else if (result.hostLimit) notices.push("Typora 最多返回 5,000 个文件，部分笔记可能未索引");
       if (result.depthLimit) notices.push("已达到 Typora 的 8 层目录扫描范围");
       else if (announce) notices.push("Typora 最多读取 8 层目录");
       if (result.unreadable.length) notices.push(`${result.unreadable.length} 个文件读取失败`);
@@ -132,12 +229,21 @@ export function createIndex(api) {
       void rebuild({ announce: !existing }).catch((error) => api.ui.toast(`无法建立索引：${error.message}`));
       return { status: "indexing", records: [] };
     }
-    let records = recordLists.get(existing);
-    if (!records) {
-      records = existing.entries.map(({ note, live }) => live ?? note);
-      recordLists.set(existing, records);
+    const liveMap = await readLive(key);
+    const liveRev = (await api.storage.get(key + "-live-revision")) ?? "";
+    const hasLive = Object.keys(liveMap).length > 0;
+    let records;
+    if (!hasLive) {
+      records = recordLists.get(existing);
+      if (!records) {
+        records = existing.entries.map(({ note, live }) => live ?? note);
+        recordLists.set(existing, records);
+      }
+    } else {
+      records = applyLive(existing, liveMap);
     }
-    return { status: "ready", root, scope: key, revision: existing.revision, records };
+    const revision = liveRev ? `${existing.revision}:${liveRev}` : existing.revision;
+    return { status: "ready", root, scope: key, revision, records };
   }
 
   async function updateCurrent() {
@@ -150,43 +256,44 @@ export function createIndex(api) {
     const digest = await contentHash(markdown);
     if ((await api.document.info())?.path !== info.path) return;
     const key = await cacheFile(root);
+    const switched = lastEdited && (lastEdited.key !== key || lastEdited.path !== path);
+    if (switched) await flushLive(lastEdited.key).catch(() => {});
+    let updatedLive = false;
     await api.runtime.lock(key, async () => {
       const existing = await readSnapshot(key);
       if (!existing) return;
+      const liveMap = await readLive(key);
       const position = existing.entries.findIndex((item) => item.note.path === path);
       if (position < 0) {
         // A note saved for the first time is not in the last scan yet.
         if (existing.limit) return;
         // A tab restored for a file that was deleted, or not yet saved, has no file on disk.
         try { await api.workspace.readFile(info.path); } catch { return; }
-        const updated = { ...existing, entries: [...existing.entries, { hash: digest, note: parseVaultNote(path, markdown) }], revision: globalThis.crypto.randomUUID() };
-        try {
-          await writeSnapshot(key, updated);
-        } catch (error) {
-          await api.ui.toast(`索引缓存未写入：${error.message}`);
-        }
+        if (liveMap[path]?.hash === digest && liveMap[path]?.added) return;
+        liveMap[path] = { hash: digest, note: parseVaultNote(path, markdown), added: true };
+        await api.storage.set(key + "-live", liveMap);
+        await api.storage.set(key + "-live-revision", globalThis.crypto.randomUUID());
+        updatedLive = true;
         return;
       }
-      const entry = { ...existing.entries[position] };
-      if (digest === entry.hash) {
-        if (!entry.live) return;
-        delete entry.live;
-        delete entry.liveHash;
+      const entry = existing.entries[position];
+      const currentHash = liveMap[path]?.hash ?? entry.liveHash ?? entry.hash;
+      if (digest === currentHash) return;
+      if (digest === entry.hash && !entry.live) {
+        if (!Object.hasOwn(liveMap, path)) return;
+        delete liveMap[path];
       } else {
-        if (entry.liveHash === digest) return;
-        entry.live = parseVaultNote(path, markdown);
-        entry.liveHash = digest;
+        liveMap[path] = { hash: digest, note: parseVaultNote(path, markdown) };
       }
-      const entries = [...existing.entries];
-      entries[position] = entry;
-      const updated = { ...existing, entries, revision: globalThis.crypto.randomUUID() };
-      try {
-        await writeSnapshot(key, updated);
-      } catch (error) {
-        await api.ui.toast(`索引缓存未写入：${error.message}`);
-      }
+      await api.storage.set(key + "-live", liveMap);
+      await api.storage.set(key + "-live-revision", globalThis.crypto.randomUUID());
+      updatedLive = true;
     });
-    notify();
+    if (updatedLive) {
+      lastEdited = { key, path };
+      scheduleFlush(key);
+      notify();
+    }
   }
 
   function onChange(listener) {
@@ -194,5 +301,10 @@ export function createIndex(api) {
     return { dispose: () => listeners.delete(listener) };
   }
 
-  return { rebuild, state, updateCurrent, onChange };
+  function dispose() {
+    for (const timer of flushTimers.values()) clearTimeout(timer);
+    flushTimers.clear();
+  }
+
+  return { rebuild, state, updateCurrent, flushLive, onChange, dispose };
 }

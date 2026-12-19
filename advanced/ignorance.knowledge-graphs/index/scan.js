@@ -80,6 +80,7 @@ export async function scanNotes(workspace, root, previous, options = {}) {
   return {
     entries, reused, unreadable,
     limit: matched.length > MAX_FILES,
+    hostLimit: listed.length >= MAX_FILES,
     depthLimit: listed.some((file) => (relativePath(root, file)?.split("/").length ?? 0) >= MAX_DEPTH),
   };
 }

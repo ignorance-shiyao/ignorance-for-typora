@@ -203,7 +203,7 @@ test("a note saved for the first time joins the graph without a document change 
     env.fileMap.set("/synthetic-vault/新建.md", "# 新建\n\n[[a]]");
     env.setCurrent("/synthetic-vault/新建.md", "# 新建\n\n[[a]]");
     // The host does not report edits in tabs opened after activation, so nothing is emitted here.
-    await waitFor(() => JSON.parse(env.storageFiles.get(key)).entries.some((e) => e.note.path === "新建.md"), 5000);
+    await waitFor(() => env.kv.get("graph-workspaces")?.[key]?.graph?.nodes?.some((n) => n.id === "新建.md"), 5000);
   } finally {
     ctx.subscriptions.forEach((s) => s.dispose());
     globalThis.typora = prevTypora;
