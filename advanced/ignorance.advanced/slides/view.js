@@ -633,7 +633,36 @@ function commitJump() {
 
 // ---------- slide overview (lazy thumbnails) ----------
 let overviewOpen = false;
+let overviewFocus = 0;
 let overviewObserver = null;
+
+function setOverviewFocus(index) {
+  const total = state.slides.length;
+  if (!overviewOpen || !total) return;
+  overviewFocus = Math.max(0, Math.min(index, total - 1));
+  overviewCount.textContent = `${overviewFocus + 1} / ${total}`;
+  for (const [i, card] of [...overviewGrid.children].entries()) {
+    card.classList.toggle("active", i === overviewFocus);
+  }
+  const activeCard = overviewGrid.children[overviewFocus];
+  if (activeCard) {
+    renderOverviewCard(activeCard, overviewFocus);
+    activeCard.scrollIntoView?.({ block: "nearest" });
+  }
+}
+
+function overviewColumns() {
+  const cards = overviewGrid.children;
+  if (cards.length < 2) return 1;
+  const firstTop = cards[0].getBoundingClientRect().top;
+  if (firstTop === undefined) return 1;
+  let cols = 1;
+  for (let i = 1; i < cards.length; i++) {
+    if (Math.abs((cards[i].getBoundingClientRect().top ?? firstTop) - firstTop) <= 4) cols++;
+    else break;
+  }
+  return Math.max(1, cols);
+}
 
 function scaleOverviewCard(card) {
   const thumb = card.firstElementChild;
@@ -675,9 +704,10 @@ function openOverview() {
   overviewObserver?.disconnect();
   overviewObserver = null;
   overviewOpen = true;
+  overviewFocus = state.index;
   overview.hidden = false;
   document.body.classList.add("is-overview");
-  overviewCount.textContent = `${state.index + 1} / ${total}`;
+  overviewCount.textContent = `${overviewFocus + 1} / ${total}`;
 
   const cards = state.slides.map((slide, i) => {
     const card = el("button", "overview-card");
@@ -776,7 +806,33 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  if (overviewOpen) return;
+  if (overviewOpen) {
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setOverviewFocus(overviewFocus + 1);
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setOverviewFocus(overviewFocus - 1);
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setOverviewFocus(overviewFocus + overviewColumns());
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setOverviewFocus(overviewFocus - overviewColumns());
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setOverviewFocus(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setOverviewFocus(state.slides.length - 1);
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      const target = overviewFocus;
+      closeOverview();
+      show(target);
+    }
+    return;
+  }
 
   if (event.target.closest?.(".is-scrollable .slide-viewport") &&
       ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) return;

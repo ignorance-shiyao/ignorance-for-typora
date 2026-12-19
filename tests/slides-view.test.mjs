@@ -292,3 +292,26 @@ test("speaker notes show only in the sidebar preview and stay off the slide stag
   assert.equal(notes.hidden, true);
   assert.equal(notesBody.textContent, "");
 });
+
+test("overview supports arrow key navigation and Enter to jump to the focused slide", async (t) => {
+  const { counter, overview, overviewGrid, press, update } = await openSlides(t);
+  update([page("1", "第一页"), separator, page("2", "第二页"), separator, page("3", "第三页"), separator, page("4", "第四页")]);
+
+  press("o");
+  assert.equal(overview.hidden, false);
+  assert.equal(overviewGrid.children[0].classList.contains("active"), true);
+
+  press("ArrowRight");
+  assert.equal(overviewGrid.children[1].classList.contains("active"), true);
+  assert.equal(overviewGrid.children[0].classList.contains("active"), false);
+
+  press("End");
+  assert.equal(overviewGrid.children[3].classList.contains("active"), true);
+
+  press("ArrowLeft");
+  assert.equal(overviewGrid.children[2].classList.contains("active"), true);
+
+  press("Enter");
+  assert.equal(overview.hidden, true);
+  assert.equal(counter.textContent, "3 / 4");
+});
