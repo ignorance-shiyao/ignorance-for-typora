@@ -141,3 +141,17 @@ test("0.3.0：索引不完整时跳过自动找回，避免误判候选唯一性
   assert.equal(res.recovered.length, 0);
   assert.ok(res.records[orig.id]);
 });
+
+test("0.3.0 边界：多条同指纹失联排期面对单张候选卡片时不自动猜测迁移", async () => {
+  const [c1, c2] = await buildCards([
+    parseVaultNote("甲/1.md", "相同问题 :: 相同答案"),
+    parseVaultNote("乙/1.md", "相同问题 :: 相同答案"),
+  ]);
+  const r1 = recordRating({}, c1.id, 0, 4, "2026-12-01", { path: c1.path, fingerprint: c1.fingerprint, prompt: c1.question });
+  const r2 = recordRating(r1.records, c2.id, 0, 5, "2026-12-01", { path: c2.path, fingerprint: c2.fingerprint, prompt: c2.question });
+  const [onlyNew] = await buildCards([parseVaultNote("丙/新.md", "相同问题 :: 相同答案")]);
+  const res = reconcileReviewRecords([onlyNew], r2.records);
+  assert.equal(res.recovered.length, 0, "多条同指纹失联排期对应单张候选时不得自动迁移");
+  assert.equal(res.orphans.length, 2);
+  assert.ok(res.records[c1.id] && res.records[c2.id]);
+});

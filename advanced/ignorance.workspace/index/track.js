@@ -54,8 +54,9 @@ function svgFrame(width, height, contents, label) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${text(label)}"><rect width="100%" height="100%" fill="var(--typora-background)"/>${contents}</svg>`;
 }
 
-function svgText(x, y, value) {
-  return `<text x="${x}" y="${y}" fill="var(--typora-foreground)" font-family="sans-serif" font-size="12">${text(value)}</text>`;
+function svgText(x, y, value, anchor) {
+  const align = anchor ? ` text-anchor="${anchor}"` : "";
+  return `<text x="${x}" y="${y}"${align} fill="var(--typora-foreground)" font-family="sans-serif" font-size="12">${text(value)}</text>`;
 }
 
 function heatmap(points, start, end, field) {
@@ -137,7 +138,7 @@ function xyChart(query, points) {
       : `<circle cx="${x(index)}" cy="${y(value)}" r="3" fill="var(--typora-accent)">${label}</circle>`;
   });
   shapes += svgText(54, 225, points[0].date);
-  if (points.length > 1) shapes += svgText(546, 225, points.at(-1).date);
+  if (points.length > 1) shapes += svgText(624, 225, points.at(-1).date, "end");
   return svgFrame(width, height, shapes, query.field);
 }
 

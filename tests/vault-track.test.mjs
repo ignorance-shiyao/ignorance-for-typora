@@ -183,3 +183,27 @@ test("0.2.0：窄编辑区渲染图表时按容器宽度放大坐标文字字号
   receive({ chart: "<svg/>", summary: "最小 10" });
   assert.ok(Number(textAttrs.get("font-size")) >= 18, `窄容器 320px 下 SVG 字号应放大补偿，实际 ${textAttrs.get("font-size")}`);
 });
+
+test("0.2.0 边界：右端日期右对齐避免窄宽裁切，按周与按月聚合在缺口处断开且跨年连续", () => {
+  const monthlyNotes = [
+    { path: "月报/2025-12-10.md", properties: { date: "2025-12-10", 阅读: 5 }, tags: [] },
+    { path: "月报/2026-01-10.md", properties: { date: "2026-01-10", 阅读: 8 }, tags: [] },
+    // 2026-02 缺失 → 断开
+    { path: "月报/2026-03-10.md", properties: { date: "2026-03-10", 阅读: 6 }, tags: [] },
+    { path: "月报/2026-04-10.md", properties: { date: "2026-04-10", 阅读: 9 }, tags: [] },
+  ];
+  const monthly = runTrack(parseTrack("field: 阅读\nagg: sum\nby: month"), monthlyNotes, "2026-04-30");
+  const polylines = [...monthly.chart.matchAll(/<polyline\b[^>]*points="([^"]+)"/g)];
+  assert.equal(polylines.length, 2, "跨年 12月→1月 应保持连接，缺 2月 应断开为两段");
+  assert.match(monthly.chart, /x="624"[^>]*text-anchor="end"[^>]*>2026-04-01<\/text>/, "右端日期应右对齐坐标轴末端防止窄宽放大字号时裁切");
+
+  const weeklyNotes = [
+    { path: "周报/2026-11-02.md", properties: { date: "2026-11-02", 跑步: 10 }, tags: [] },
+    { path: "周报/2026-11-09.md", properties: { date: "2026-11-09", 跑步: 12 }, tags: [] },
+    // 2026-11-16 所在周缺失 → 断开
+    { path: "周报/2026-11-23.md", properties: { date: "2026-11-23", 跑步: 15 }, tags: [] },
+  ];
+  const weekly = runTrack(parseTrack("field: 跑步\nagg: sum\nby: week"), weeklyNotes, "2026-11-30");
+  assert.equal([...weekly.chart.matchAll(/<polyline\b/g)].length, 1, "前两周相连为 1 段，缺一周后第三周孤立点不连线");
+  assert.equal([...weekly.chart.matchAll(/<circle\b/g)].length, 3);
+});

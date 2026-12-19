@@ -847,3 +847,42 @@ test("0.3.0：复习侧栏展示失联排期列表，支持手动关联与二次
   assert.ok(delKey, "确认删除后应提交 review-delete-request");
   assert.equal(storage.get(delKey).confirmed, true);
 });
+
+test("Workspace 所有视图样式不含单侧粗色条", async () => {
+  const { findSideBars } = await import("../scripts/check-styles.mjs");
+  for (const file of ["tasks.css", "search.css", "review.css", "query.css", "relations.css", "track.css"]) {
+    const css = await readFile(new URL(WORKSPACE + "views/" + file, import.meta.url), "utf8");
+    assert.deepEqual(findSideBars(css), [], `${file} 不应包含单侧粗色条`);
+  }
+});
+
+test("0.2.0 边界：search-workspace 命令面板在同名笔记时显示区分目录", async (t) => {
+  const { registerSearch } = await import(WORKSPACE + "index/search-controller.js");
+  const { parseVaultNote } = await import(WORKSPACE + "core/parse.js");
+  const subscriptions = [];
+  t.after(() => subscriptions.forEach((s) => s.dispose()));
+  let handler;
+  let pickedItems;
+  const api = {
+    document: { info: async () => ({ path: "" }), getBlocks: async () => [] },
+    storage: { get: async () => undefined, set: async () => {}, remove: async () => {}, keys: async () => [] },
+    commands: { register: (id, fn) => { if (id === "search-workspace") handler = fn; return { dispose() {} }; } },
+    ui: {
+      input: async () => "发布排期",
+      toast: async () => {},
+      quickPick: async (items) => { pickedItems = items; return null; },
+    },
+  };
+  const recs = [
+    parseVaultNote("项目A/计划.md", "# 计划\n发布排期"),
+    parseVaultNote("项目B/计划.md", "# 计划\n发布排期"),
+  ];
+  registerSearch(api, {
+    state: async () => ({ status: "ready", scope: "s1", revision: "r1", records: recs }),
+    onChange: () => ({ dispose() {} }),
+  }, subscriptions);
+  await handler();
+  assert.equal(pickedItems.length, 2);
+  assert.ok(pickedItems.some((item) => item.description.includes("项目A")), "quickPick 应展示同名笔记的区分目录");
+  assert.ok(pickedItems.some((item) => item.description.includes("项目B")), "quickPick 应展示同名笔记的区分目录");
+});

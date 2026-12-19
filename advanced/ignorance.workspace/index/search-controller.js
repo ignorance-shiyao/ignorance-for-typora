@@ -95,7 +95,9 @@ export function registerSearch(api, index, subscriptions) {
       if (result.message) return api.ui.toast(result.message);
       if (!result.results.length) return api.ui.toast("没有匹配的文件");
       const target = await api.ui.quickPick(result.results.map((item) => ({
-        label: item.name, description: item.heading || item.path, value: item.path,
+        label: item.name,
+        description: item.folder ? `${item.folder} · ${item.heading || item.path}` : (item.heading || item.path),
+        value: item.path,
       })), { placeholder: "工作区搜索结果" });
       if (target) await api.ui.input({ prompt: "相对路径", value: target });
     }),
