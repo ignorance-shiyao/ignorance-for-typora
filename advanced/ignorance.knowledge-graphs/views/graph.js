@@ -36,7 +36,7 @@ const prefsReady = Promise.resolve(sdk.storage?.get(PREFS)).then((saved) => {
   Object.assign(state, readPrefs(saved));
   if (data) build();
 }).catch(() => {});
-const state = { ...loadPrefs(), full: false, scope: "local", depth: 1, query: "", orphans: true, broken: true, parents: true, tasks: true, arrows: false, selected: undefined, group: undefined, dock: false, hover: undefined, view: undefined, refreshing: false, refreshError: "" };
+const state = { ...loadPrefs(), full: false, scope: "local", depth: 1, query: "", orphans: true, broken: true, parents: true, tasks: true, arrows: false, selected: undefined, group: undefined, dock: false, dockQuery: "", dockLimit: 60, searchIndex: -1, hover: undefined, view: undefined, refreshing: false, refreshError: "" };
 let currentContext;
 let shownSnapshot;
 let data;
@@ -44,6 +44,8 @@ let svg;
 let detailBox;
 let legendBox;
 let countLine;
+let searchCount;
+let groupPill;
 let refreshButton;
 let dockBox;
 let countRefs = {};
@@ -56,7 +58,9 @@ let globalGraph;
 let loadedGlobalId;
 let graphRequest = 0;
 let frame;
+let panAnim;
 let rendered = { nodes: [], radius: new Map() };
+let matchedList = [];
 const aiResults = new Map();
 const aiPending = new Set();
 
@@ -216,7 +220,7 @@ function filtered(graph) {
   let nodes = graph.nodes;
   if (!state.broken) nodes = nodes.filter((node) => !node.broken);
   const linked = linkedIds(graph);
-  if (!state.orphans || isDense(graph)) nodes = nodes.filter((node) => linked.has(node.id) || node.path === data.current);
+  if (!state.orphans || isDense(graph)) nodes = nodes.filter((node) => linked.has(node.id) || node.path === data.current || node.id === state.selected);
   if (state.group !== undefined) nodes = nodes.filter((node) => node.broken || node.group === state.group);
   let edges = graph.edges.filter((edge) => state.parents || edge.kind !== "parent");
   let ids = new Set(nodes.map((node) => node.id));
@@ -252,6 +256,21 @@ function draw() {
   const focus = focusId && graph.nodes.some(({ id }) => id === focusId) ? focusId : undefined;
   const lit = focus ? new Set([focus, ...(near.get(focus) ?? [])]) : undefined;
   const matched = terms ? new Set(graph.nodes.filter((node) => globalThis.graphMatch.matchNode(terms, node, infoMap[node.path])).map(({ id }) => id)) : undefined;
+  matchedList = terms ? graph.nodes.filter((node) => matched.has(node.id)).sort((a, b) => a.name.localeCompare(b.name, "zh-CN")) : [];
+  if (searchCount) {
+    if (!terms) {
+      searchCount.hidden = true;
+      searchCount.textContent = "";
+    } else {
+      searchCount.hidden = false;
+      const pos = state.searchIndex >= 0 && state.searchIndex < matchedList.length ? `${state.searchIndex + 1}/` : "";
+      searchCount.textContent = `${pos}${matchedList.length}`;
+    }
+  }
+  if (groupPill) {
+    groupPill.hidden = state.group === undefined;
+    if (state.group !== undefined) groupPill.textContent = `目录：${state.group || "根目录"} ×`;
+  }
   const currentNode = graph.nodes.find(({ path }) => path && path === data.current);
   const neighbours = currentNode ? near.get(currentNode.id) ?? new Set() : new Set();
   const dense = graph.nodes.length > 60;
@@ -412,17 +431,42 @@ function drawDock(full, groups) {
   const dots = control("span", { className: "dock-dots" });
   for (const index of [...new Set(list.map((node) => groups.get(node.group) ?? 0))].slice(0, 6)) dots.append(control("i", { className: `swatch g${index}` }));
   toggle.append(dots, control("span", { textContent: `孤立 · ${list.length}` }), icon("chevron"));
-  toggle.addEventListener("click", () => { state.dock = !state.dock; drawDock(full, groups); });
+  toggle.addEventListener("click", () => {
+    state.dock = !state.dock;
+    if (!state.dock) { state.dockQuery = ""; state.dockLimit = 60; }
+    drawDock(full, groups);
+  });
   dockBox.append(toggle);
   if (!state.dock) return;
   const panel = control("div", { className: "dock-panel" });
   const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
-  for (const node of sorted.slice(0, 60)) {
-    const button = control("button", { type: "button", className: "pill-link", textContent: node.name, title: node.path ?? node.name });
-    button.addEventListener("click", () => select(node.id));
-    panel.append(button);
+  const itemsBox = control("div", { className: "dock-list" });
+  const renderItems = () => {
+    itemsBox.replaceChildren();
+    const q = state.dockQuery.trim().normalize("NFKC").toLowerCase();
+    const filteredList = q ? sorted.filter((node) => node.name.normalize("NFKC").toLowerCase().includes(q) || (node.path ?? "").normalize("NFKC").toLowerCase().includes(q)) : sorted;
+    for (const node of filteredList.slice(0, state.dockLimit)) {
+      const button = control("button", { type: "button", className: "pill-link", textContent: node.name, title: node.path ?? node.name });
+      button.addEventListener("click", () => select(node.id, "dock"));
+      itemsBox.append(button);
+    }
+    const rest = filteredList.length - state.dockLimit;
+    if (rest > 0) {
+      const more = control("button", { type: "button", className: "dock-more", textContent: `显示更多（另有 ${rest} 个）` });
+      more.addEventListener("click", () => { state.dockLimit += 60; renderItems(); });
+      itemsBox.append(more);
+    } else if (!filteredList.length) {
+      itemsBox.append(control("span", { className: "rel-more", textContent: "无匹配笔记" }));
+    }
+  };
+  if (sorted.length > 60) {
+    const input = control("input", { type: "search", className: "dock-search", value: state.dockQuery, placeholder: "筛选孤立笔记" });
+    input.setAttribute("aria-label", "筛选孤立笔记");
+    input.addEventListener("input", () => { state.dockQuery = input.value; state.dockLimit = 60; renderItems(); });
+    panel.append(input);
   }
-  if (sorted.length > 60) panel.append(control("span", { className: "rel-more", textContent: `另有 ${sorted.length - 60} 个` }));
+  renderItems();
+  panel.append(itemsBox);
   dockBox.append(panel);
 }
 
@@ -447,7 +491,7 @@ function noteStats(full) {
 function treeItem(node, groups, active) {
   const button = control("button", { type: "button", className: `tree-item${node.id === active ? " active" : ""}`, title: node.path ?? node.name });
   button.append(control("i", { className: `swatch ${node.broken ? "hollow" : `g${groups.get(node.group) ?? 0}`}` }), control("span", { textContent: node.name }));
-  button.addEventListener("click", () => select(node.id));
+  button.addEventListener("click", () => select(node.id, "tree"));
   return button;
 }
 
@@ -556,14 +600,14 @@ function relatedList(title, iconName, ids, byId) {
   const head = control("summary");
   head.append(icon(iconName), control("span", { className: "rel-title", textContent: title }), control("span", { className: "rel-count", textContent: String(ids.length) }), icon("chevron"));
   const list = control("div", { className: "rel-list" });
-  for (const id of ids.slice(0, LIST_LIMIT)) list.append(pillButton(byId.get(id).name, () => select(id)));
+  for (const id of ids.slice(0, LIST_LIMIT)) list.append(pillButton(byId.get(id).name, () => select(id, "detail")));
   if (ids.length > LIST_LIMIT) list.append(control("span", { className: "rel-more", textContent: `另有 ${ids.length - LIST_LIMIT} 个` }));
   section.append(head, list);
   return section;
 }
 
 function aiKey(node) {
-  return `${data.scope}:${node.id}:${data.version}`;
+  return `${data.scope}:${node.id}:${data.revision ?? data.version}:${data.aiModel ?? ""}:${data.aiMaxChars ?? ""}`;
 }
 
 async function askAi(node, byId) {
@@ -585,7 +629,7 @@ async function askAi(node, byId) {
         break;
       }
       if (Date.now() - started > AI_WAIT) {
-        aiResults.set(key, { error: "等待模型超时" });
+        aiResults.set(key, { pending: true, notice: "请求耗时较长，可能仍在后台运行" });
         break;
       }
     }
@@ -593,7 +637,7 @@ async function askAi(node, byId) {
     aiResults.set(key, { error: error.message });
   }
   aiPending.delete(key);
-  if (state.selected === node.id) renderDetail();
+  if ((state.selected ?? currentNodeId()) === node.id) renderDetail();
 }
 
 function aiBlock(node, byId) {
@@ -606,10 +650,15 @@ function aiBlock(node, byId) {
   block.append(button);
   const outcome = aiResults.get(key);
   if (!outcome) return block;
+  if (outcome.pending) {
+    block.append(control("p", { className: "ai-note", textContent: outcome.notice || "可能仍在运行" }));
+    return block;
+  }
   if (outcome.error) {
     block.append(control("p", { className: "ai-note", textContent: `整理失败：${outcome.error}` }));
     return block;
   }
+  if (outcome.model) block.append(control("span", { className: "ai-model", textContent: `模型：${outcome.model}` }));
   const { summary, tags, related, matches } = outcome.result;
   if (summary) block.append(control("p", { className: "ai-note", textContent: summary }));
   if (tags.length) {
@@ -625,7 +674,7 @@ function aiBlock(node, byId) {
       const item = control("div", { className: "ai-row" });
       const target = byId.get(path);
       if (target) {
-        item.append(pillButton(target.name, () => select(target.id)));
+        item.append(pillButton(target.name, () => select(target.id, "detail")));
       } else {
         item.append(path.split("/").at(-1).replace(/\.(?:md|markdown)$/i, ""));
       }
@@ -709,10 +758,53 @@ function renderDetail() {
   }
 }
 
-function select(id) {
-  state.selected = id;
+function stopPan() {
+  if (panAnim) {
+    globalThis.cancelAnimationFrame?.(panAnim);
+    panAnim = undefined;
+  }
+}
+
+function ensureVisible(id) {
+  if (!state.view) return;
+  const node = shown().graph.nodes.find((item) => item.id === id);
+  if (!node) return;
+  const { x, y, width, height } = state.view;
+  const mx = width * 0.08;
+  const my = height * 0.08;
+  if (node.x >= x + mx && node.x <= x + width - mx && node.y >= y + my && node.y <= y + height - my) return;
+  const targetX = node.x - width / 2;
+  const targetY = node.y - height / 2;
+  stopPan();
+  const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  if (reduced || typeof globalThis.performance?.now !== "function" || typeof globalThis.cancelAnimationFrame !== "function") {
+    state.view = { ...state.view, x: targetX, y: targetY };
+    return;
+  }
+  const startX = x;
+  const startY = y;
+  const started = performance.now();
+  const duration = 180;
+  const step = (now) => {
+    const t = Math.min(1, (now - started) / duration);
+    const ease = 1 - (1 - t) * (1 - t);
+    state.view = { ...state.view, x: startX + (targetX - startX) * ease, y: startY + (targetY - startY) * ease };
+    setViewBox();
+    if (t < 1) panAnim = requestAnimationFrame(step);
+    else { panAnim = undefined; draw(); }
+  };
+  panAnim = requestAnimationFrame(step);
+}
+
+function select(id, origin = "other") {
+  stopPan();
+  state.selected = origin === "canvas" && state.selected === id ? undefined : id;
   renderDetail();
   draw();
+  if (state.selected && origin !== "canvas") {
+    ensureVisible(state.selected);
+    draw();
+  }
 }
 
 async function refresh() {
@@ -789,11 +881,22 @@ function build() {
     state.view = undefined;
     build();
   });
-  const search = control("input", { type: "search", value: state.query, placeholder: "搜索：名称 #标签 path:目录" });
+  const search = control("input", { type: "search", className: "search-input", value: state.query, placeholder: "搜索：名称 #标签 path:目录" });
   search.setAttribute("aria-label", "搜索");
-  search.addEventListener("input", () => { state.query = search.value; draw(); });
+  search.addEventListener("input", () => { state.query = search.value; state.searchIndex = -1; draw(); });
+  search.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+    if (!matchedList.length) return;
+    event.preventDefault();
+    const step = event.shiftKey ? -1 : 1;
+    state.searchIndex = state.searchIndex < 0
+      ? (step > 0 ? 0 : matchedList.length - 1)
+      : (state.searchIndex + step + matchedList.length) % matchedList.length;
+    select(matchedList[state.searchIndex].id, "search");
+  });
+  searchCount = control("span", { className: "search-count", hidden: true });
   const searchBox = control("div", { className: "search-box" });
-  searchBox.append(mode, icon("search"), search);
+  searchBox.append(mode, icon("search"), search, searchCount);
   top.append(searchBox);
   const layoutButton = control("button", { type: "button", className: "chip icon", disabled: state.full });
   const layoutName = state.layout === "side" ? "左右布局" : "上下布局";
@@ -847,7 +950,10 @@ function build() {
     });
     toggles.append(button);
   }
-  filters.append(segment, toggles, countLine);
+  groupPill = control("button", { type: "button", className: "chip group-pill", hidden: state.group === undefined });
+  groupPill.setAttribute("aria-label", "清除目录筛选");
+  groupPill.addEventListener("click", () => { if (state.group !== undefined) toggleGroup(state.group); });
+  filters.append(segment, toggles, groupPill, countLine);
   output.append(top, filters);
   if (state.refreshError) output.append(control("p", { textContent: `刷新失败：${state.refreshError}` }));
   const notice = data.overflow ? "笔记超过 2,000 篇，只显示局部图" : data.globalNotice;
@@ -1008,7 +1114,7 @@ function bindKeys() {
     const { nodes } = filtered(shown().graph);
     const current = nodes.find((node) => node.id === state.selected) ?? nodes.find((node) => node.path && node.path === data.current);
     const target = current ? globalThis.graphMatch.nextNode(current, nodes, direction) : nodes[0];
-    if (target && target.id !== state.selected) select(target.id);
+    if (target && target.id !== state.selected) select(target.id, "keyboard");
   });
 }
 
@@ -1041,6 +1147,7 @@ function bindPointer() {
   };
   svg.addEventListener("wheel", (event) => {
     event.preventDefault();
+    stopPan();
     const view = state.view;
     const factor = event.deltaY > 0 ? 1.15 : 1 / 1.15;
     const point = toView(event);
@@ -1051,22 +1158,23 @@ function bindPointer() {
     setViewBox();
   }, { passive: false });
   svg.addEventListener("pointerdown", (event) => {
-    const id = hitNode(event);
-    if (id) {
-      state.selected = state.selected === id ? undefined : id;
-      renderDetail();
-      draw();
-      return;
-    }
-    drag = { clientX: event.clientX, clientY: event.clientY, view: { ...state.view } };
+    stopPan();
+    drag = { clientX: event.clientX, clientY: event.clientY, view: { ...state.view }, hitId: hitNode(event), moved: false };
     svg.setPointerCapture(event.pointerId);
-    svg.classList.add("dragging");
   });
   svg.addEventListener("pointermove", (event) => {
     if (drag) {
-      const box = svg.getBoundingClientRect();
-      state.view = { ...drag.view, x: drag.view.x - ((event.clientX - drag.clientX) / box.width) * drag.view.width, y: drag.view.y - ((event.clientY - drag.clientY) / box.height) * drag.view.height };
-      setViewBox();
+      const dx = event.clientX - drag.clientX;
+      const dy = event.clientY - drag.clientY;
+      if (!drag.moved && Math.hypot(dx, dy) > 4) {
+        drag.moved = true;
+        svg.classList.add("dragging");
+      }
+      if (drag.moved) {
+        const box = svg.getBoundingClientRect();
+        state.view = { ...drag.view, x: drag.view.x - (dx / box.width) * drag.view.width, y: drag.view.y - (dy / box.height) * drag.view.height };
+        setViewBox();
+      }
       return;
     }
     if (shown().graph.nodes.length > HOVER_LIMIT) return;
@@ -1082,7 +1190,26 @@ function bindPointer() {
       scheduleDraw();
     }
   });
-  const stop = () => { drag = undefined; svg.classList.remove("dragging"); };
+  svg.addEventListener("dblclick", (event) => {
+    if (hitNode(event)) return;
+    stopPan();
+    state.view = undefined;
+    draw();
+  });
+  const stop = (event) => {
+    if (!drag) return;
+    const finished = drag;
+    drag = undefined;
+    svg.classList.remove("dragging");
+    if (event.type === "pointerup" && !finished.moved) {
+      if (finished.hitId) select(finished.hitId, "canvas");
+      else if (state.selected) {
+        state.selected = undefined;
+        renderDetail();
+        draw();
+      }
+    }
+  };
   svg.addEventListener("pointerup", stop);
   svg.addEventListener("pointercancel", stop);
 }

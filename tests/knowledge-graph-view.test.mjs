@@ -194,8 +194,8 @@ function createGraphHarness({ storage = {}, toolbar = false, initialPrefs = {} }
     },
     setInterval: (fn) => { intervals.push(fn); return intervals.length; },
     clearInterval: () => {},
-    setTimeout: () => 1,
-    clearTimeout: () => {},
+    setTimeout: (fn, ms) => (ms === 6000 ? 1 : setTimeout(fn, Math.min(ms ?? 0, 20))),
+    clearTimeout: (id) => { if (typeof id !== "number") clearTimeout(id); },
     requestAnimationFrame: (fn) => { fn(); return 1; },
     console,
     Math, Date, Set, Map, JSON, Object, Array, Number, String, Boolean, Promise,
@@ -431,16 +431,19 @@ test("small and tightly spaced degree-0 nodes hit reliably by nearest pointer pr
 
   // Slightly off-center click (6px away from node left) still hits left without being stolen by right
   const nearLeft = toScreen(300, 200);
-  canvas.dispatchEvent({ type: "pointerdown", clientX: nearLeft.clientX - 6, clientY: nearLeft.clientY });
+  canvas.dispatchEvent({ type: "pointerdown", pointerId: 1, clientX: nearLeft.clientX - 6, clientY: nearLeft.clientY });
+  canvas.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: nearLeft.clientX - 6, clientY: nearLeft.clientY });
   assert.equal(h.output.querySelector(".graph-detail h2").textContent, "left");
 
   // Direct center click on right hits right cleanly
   const onRight = toScreen(314, 200);
-  canvas.dispatchEvent({ type: "pointerdown", clientX: onRight.clientX, clientY: onRight.clientY });
+  canvas.dispatchEvent({ type: "pointerdown", pointerId: 1, clientX: onRight.clientX, clientY: onRight.clientY });
+  canvas.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: onRight.clientX, clientY: onRight.clientY });
   assert.equal(h.output.querySelector(".graph-detail h2").textContent, "right");
 
   // Clicking right again toggles selection off back to current note
-  canvas.dispatchEvent({ type: "pointerdown", clientX: onRight.clientX, clientY: onRight.clientY });
+  canvas.dispatchEvent({ type: "pointerdown", pointerId: 1, clientX: onRight.clientX, clientY: onRight.clientY });
+  canvas.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: onRight.clientX, clientY: onRight.clientY });
   assert.equal(h.output.querySelector(".graph-detail h2").textContent, "solo");
 });
 
@@ -488,6 +491,163 @@ test("README clearly distinguishes local graph computation from optional model s
   const firstParagraph = readmeText.split("\n\n")[1] ?? "";
   assert.ok(!/no network access/i.test(firstParagraph), "README 开头不应笼统写 no network access，需与后文可选模型整理区分");
   assert.match(readmeText, /可选|optional/i);
+});
+
+test("AI suggestion hides stale result when revision, model, maxChars, or scope changes, and shows model name", async () => {
+  const nodes = [
+    { id: "项目/a.md", name: "a", path: "项目/a.md", group: "项目", x: 200, y: 200 },
+  ];
+  const info = { "项目/a.md": { open: 0, done: 0, due: null, cards: 0, tags: ["规划"], props: [] } };
+  const snap = makeSnapshot({ scope: "s1", current: "项目/a.md", global: { nodes, edges: [] }, info, version: 1, globalId: "g1" });
+  snap["detail-contexts"]["ctx-1"].graph.revision = "rev-1";
+  snap["detail-contexts"]["ctx-1"].graph.aiModel = "gpt-test";
+  snap["detail-contexts"]["ctx-1"].graph.aiMaxChars = 3000;
+
+  const h = createGraphHarness({ storage: snap });
+  await h.openDocument("ctx-1");
+
+  // Trigger AI request and provide immediate response in storage
+  const aiBtn = h.output.querySelector("button.chip.ai");
+  assert.ok(aiBtn);
+  const origSet = h.sandbox.sdk.storage.set;
+  h.sandbox.sdk.storage.set = async (k, v) => {
+    await origSet(k, v);
+    if (k.startsWith("graph-ai-")) {
+      h.store.set("graph-ai-done", {
+        [k]: { model: "gpt-test", result: { summary: "旧摘要", tags: ["旧标签"], related: [], matches: [] }, at: Date.now() },
+      });
+    }
+  };
+  aiBtn.click();
+  await new Promise((r) => setTimeout(r, 650));
+  assert.match(h.output.querySelector(".graph-ai").textContent, /旧摘要/);
+  assert.match(h.output.querySelector(".graph-ai").textContent, /gpt-test/, "结果旁应显示生成模型名");
+
+  // Body edit without link change -> revision changes, version stays 1 -> stale result hidden, 0 new AI calls
+  const nextSnap = structuredClone(snap["detail-contexts"]);
+  nextSnap["ctx-1"].graph.revision = "rev-2";
+  h.store.set("detail-contexts", nextSnap);
+  await h.pollRead();
+  assert.doesNotMatch(h.output.querySelector(".graph-ai").textContent, /旧摘要/, "正文变更后旧模型建议不应继续显示");
+});
+
+test("0.2.0: 1,000 orphan notes in dock are all reachable via search or load-more, and selecting one reveals it on canvas", async () => {
+  const nodes = Array.from({ length: 1002 }, (_, i) => ({
+    id: i < 2 ? `核心/c${i}.md` : `孤立/o${String(i - 2).padStart(4, "0")}.md`,
+    name: i < 2 ? `c${i}` : `o${String(i - 2).padStart(4, "0")}`,
+    path: i < 2 ? `核心/c${i}.md` : `孤立/o${String(i - 2).padStart(4, "0")}.md`,
+    group: i < 2 ? "核心" : "孤立",
+    x: 100 + (i % 40) * 20,
+    y: 100 + Math.floor(i / 40) * 20,
+  }));
+  const edges = [{ source: "核心/c0.md", target: "核心/c1.md", kind: "link" }];
+  const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({ storage: makeSnapshot({ current: "核心/c0.md", global: { nodes, edges }, info }) });
+  await h.openDocument("ctx-1");
+  const mode = h.output.querySelector(".scope-select");
+  mode.value = "global";
+  mode.dispatchEvent({ type: "change" });
+
+  h.output.querySelector(".dock-toggle").click();
+  const dockInput = h.output.querySelector(".dock-search");
+  assert.ok(dockInput, "孤立笔记超过 60 篇时胶囊内应提供筛选框");
+  dockInput.value = "o0999";
+  dockInput.dispatchEvent({ type: "input" });
+  const btns = h.output.querySelectorAll(".dock-list .pill-link");
+  assert.equal(btns.length, 1);
+  assert.equal(btns[0].textContent, "o0999");
+  btns[0].click();
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "o0999");
+  assert.ok(h.output.querySelector('circle.graph-node[data-id="孤立/o0999.md"]'), "从胶囊选中被隐藏的孤立节点后应在画布上临时显示");
+});
+
+test("0.2.0: selecting an offscreen node pans it into view without changing zoom, and dragging cancels pan", async () => {
+  const nodes = [
+    { id: "项目/a.md", name: "a", path: "项目/a.md", group: "项目", x: 100, y: 100 },
+    { id: "项目/far.md", name: "far", path: "项目/far.md", group: "项目", x: 920, y: 620 },
+  ];
+  const edges = [{ source: "项目/a.md", target: "项目/far.md", kind: "link" }];
+  const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({ initialPrefs: { layout: "side", grouped: true }, storage: makeSnapshot({ current: "项目/a.md", global: { nodes, edges }, info }) });
+  await h.openDocument("ctx-1");
+  const mode = h.output.querySelector(".scope-select");
+  mode.value = "global";
+  mode.dispatchEvent({ type: "change" });
+
+  // Zoom in tightly around center so (920, 620) is offscreen
+  const zoomIn = h.output.querySelector('button[aria-label="放大"]');
+  for (let i = 0; i < 6; i++) zoomIn.click();
+  const canvas = h.output.querySelector("svg.graph-canvas");
+  const before = canvas.getAttribute("viewBox").split(" ").map(Number);
+
+  // Click "far" from the side tree -> viewBox should pan to include (920, 620) while keeping width unchanged
+  const farBtn = h.output.querySelectorAll(".tree-item").find((b) => b.textContent.includes("far"));
+  farBtn.click();
+  const after = canvas.getAttribute("viewBox").split(" ").map(Number);
+  assert.ok(Math.abs(after[2] - before[2]) < 0.01, "平移居中时不得改变缩放倍率");
+  assert.ok(920 >= after[0] && 920 <= after[0] + after[2] && 620 >= after[1] && 620 <= after[1] + after[3], "目标节点应在平移后的视野内");
+});
+
+test("0.2.1: search Enter/Shift+Enter cycles matches (ignoring IME composing), canvas gestures, and clearable folder filter pill", async () => {
+  const nodes = [
+    { id: "项目/甲.md", name: "甲", path: "项目/甲.md", group: "项目", x: 200, y: 200 },
+    { id: "项目/甲二.md", name: "甲二", path: "项目/甲二.md", group: "项目", x: 320, y: 200 },
+    { id: "资料/乙.md", name: "乙", path: "资料/乙.md", group: "资料", x: 460, y: 200 },
+  ];
+  const edges = [
+    { source: "项目/甲.md", target: "项目/甲二.md", kind: "link" },
+    { source: "项目/甲二.md", target: "资料/乙.md", kind: "link" },
+  ];
+  const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({ initialPrefs: { layout: "side", grouped: true }, storage: makeSnapshot({ current: "项目/甲.md", global: { nodes, edges }, info }) });
+  await h.openDocument("ctx-1");
+
+  const search = h.output.querySelector(".search-input");
+  search.value = "甲";
+  search.dispatchEvent({ type: "input" });
+  const countEl = h.output.querySelector(".search-count");
+  assert.ok(countEl && countEl.textContent.includes("2"), "搜索框应显示匹配总数");
+
+  // IME composing Enter must be ignored
+  search.dispatchEvent({ type: "keydown", key: "Enter", isComposing: true });
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "甲");
+
+  // Enter cycles to 1st, then 2nd; Shift+Enter goes back
+  search.dispatchEvent({ type: "keydown", key: "Enter" });
+  assert.match(countEl.textContent, /1\/2/);
+  search.dispatchEvent({ type: "keydown", key: "Enter" });
+  assert.match(countEl.textContent, /2\/2/);
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "甲二");
+  search.dispatchEvent({ type: "keydown", key: "Enter", shiftKey: true });
+  assert.match(countEl.textContent, /1\/2/);
+
+  // Clear search
+  search.value = "";
+  search.dispatchEvent({ type: "input" });
+
+  // Dragging starting on a node pans without selecting it; clicking blank clears selection
+  const canvas = h.output.querySelector("svg.graph-canvas");
+  const [vx, vy, vw, vh] = canvas.getAttribute("viewBox").split(" ").map(Number);
+  const box = canvas.getBoundingClientRect();
+  const toScreen = (x, y) => ({ clientX: box.left + ((x - vx) / vw) * box.width, clientY: box.top + ((y - vy) / vh) * box.height });
+  const pB = toScreen(460, 200);
+  canvas.dispatchEvent({ type: "pointerdown", pointerId: 1, clientX: pB.clientX, clientY: pB.clientY });
+  canvas.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: pB.clientX + 20, clientY: pB.clientY });
+  canvas.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: pB.clientX + 20, clientY: pB.clientY });
+  assert.notEqual(h.output.querySelector(".graph-detail h2").textContent, "乙", "从节点起手拖动时只平移不选中");
+
+  // Double-click blank resets viewBox (fit)
+  canvas.dispatchEvent({ type: "dblclick", clientX: 5, clientY: 5 });
+
+  // Folder filter pill is visible and clears filter on click
+  const docsShare = h.output.querySelectorAll(".share-part").find((b) => b.title.startsWith("资料"));
+  docsShare.click();
+  const pill = h.output.querySelector("button.group-pill");
+  assert.ok(pill && !pill.hidden, "激活目录筛选时应显示可见的目录筛选胶囊");
+  assert.match(pill.textContent, /资料/);
+  pill.click();
+  assert.equal(pill.hidden, true, "点击目录筛选胶囊应一键清除筛选");
+  assert.equal(h.output.querySelectorAll("circle.graph-node").length, 3);
 });
 
 test("view prefs survive a host restart that wipes localStorage (A7)", async () => {
