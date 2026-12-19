@@ -639,6 +639,7 @@ let overviewObserver = null;
 function setOverviewFocus(index) {
   const total = state.slides.length;
   if (!overviewOpen || !total) return;
+  clearJump();
   overviewFocus = Math.max(0, Math.min(index, total - 1));
   overviewCount.textContent = `${overviewFocus + 1} / ${total}`;
   for (const [i, card] of [...overviewGrid.children].entries()) {

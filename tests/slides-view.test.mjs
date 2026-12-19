@@ -294,7 +294,7 @@ test("speaker notes show only in the sidebar preview and stay off the slide stag
 });
 
 test("overview supports arrow key navigation and Enter to jump to the focused slide", async (t) => {
-  const { counter, overview, overviewGrid, press, update } = await openSlides(t);
+  const { counter, overview, overviewGrid, jumpHud, press, update } = await openSlides(t);
   update([page("1", "第一页"), separator, page("2", "第二页"), separator, page("3", "第三页"), separator, page("4", "第四页")]);
 
   press("o");
@@ -311,7 +311,14 @@ test("overview supports arrow key navigation and Enter to jump to the focused sl
   press("ArrowLeft");
   assert.equal(overviewGrid.children[2].classList.contains("active"), true);
 
+  // Moving focus with arrows clears any pending jump buffer.
+  press("4");
+  assert.equal(jumpHud.hidden, false);
+  press("ArrowLeft");
+  assert.equal(jumpHud.hidden, true);
+  assert.equal(overviewGrid.children[1].classList.contains("active"), true);
+
   press("Enter");
   assert.equal(overview.hidden, true);
-  assert.equal(counter.textContent, "3 / 4");
+  assert.equal(counter.textContent, "2 / 4");
 });
