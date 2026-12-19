@@ -239,4 +239,10 @@ test("deduplicates concurrent and post-timeout requests for identical input, all
   assert.equal(afterRestartCalls, 1, "插件重启且旧心跳超时后应能恢复而不是永久卡在运行中");
   assert.equal(response(store, "c2")?.result?.summary, "恢复");
   neverResolve?.("{}");
+
+  // Re-clicking shortly after a prior identical request already finished (e.g. finished right after frontend timeout) reuses the recent result without calling the model again
+  store.set(`${AI_PREFIX}c3`, { at: Date.now(), scope: "s3", kind: "note", path: "写作/星河.md" });
+  await freshWorker.poll();
+  assert.equal(afterRestartCalls, 1, "同一输入刚完成的结果在有效期内应直接复用，不重复调用模型");
+  assert.equal(response(store, "c3")?.result?.summary, "恢复");
 });

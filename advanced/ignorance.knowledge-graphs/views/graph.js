@@ -774,7 +774,7 @@ function stopPan() {
 
 function ensureVisible(id) {
   if (!state.view) return;
-  const node = shown().graph.nodes.find((item) => item.id === id);
+  const node = rendered.nodes.find((item) => item.id === id);
   if (!node) return;
   const { x, y, width, height } = state.view;
   const mx = width * 0.08;

@@ -215,8 +215,15 @@ export function createGraphAi(api, index, { staleMs = STALE_MS, heartbeatMs = HE
 
     const { prompt, candidates, model, inputHash } = prep;
     let shouldCall = false;
+    let reused;
     await api.runtime.lock(`graph-ai-dedup:${inputHash}`, async () => {
       const now = Date.now();
+      const recent = Object.values((await api.storage.get(AI_DONE)) ?? {})
+        .find((item) => item && !item.error && item.inputHash === inputHash && now - item.at < TIMEOUT);
+      if (recent) {
+        reused = { result: recent.result, model: recent.model, inputHash };
+        return;
+      }
       await api.storage.update(AI_INFLIGHT, (previous) => {
         const next = Object.fromEntries(
           Object.entries(previous ?? {}).filter(([, item]) => item.state === "running" && now - (item.heartbeatAt ?? item.startedAt) < staleMs),
@@ -233,6 +240,10 @@ export function createGraphAi(api, index, { staleMs = STALE_MS, heartbeatMs = HE
       });
     });
 
+    if (reused) {
+      await writeDone([key], reused);
+      return;
+    }
     if (!shouldCall) return;
 
     const beat = setInterval(() => {

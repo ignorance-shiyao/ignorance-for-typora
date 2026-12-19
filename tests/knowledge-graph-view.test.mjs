@@ -626,6 +626,34 @@ test("0.2.0: selecting an offscreen node pans it into view without changing zoom
   assert.deepEqual(canvas.getAttribute("viewBox").split(" ").map(Number), dragged);
 });
 
+test("0.2.0: selecting a node filtered out by folder filter does not pan canvas to empty space", async () => {
+  const nodes = [
+    { id: "项目/a.md", name: "a", path: "项目/a.md", group: "项目", x: 100, y: 100 },
+    { id: "资料/far.md", name: "far", path: "资料/far.md", group: "资料", x: 920, y: 620 },
+  ];
+  const edges = [{ source: "项目/a.md", target: "资料/far.md", kind: "link" }];
+  const info = Object.fromEntries(nodes.map((n) => [n.path, { open: 0, done: 0, due: null, cards: 0, tags: [], props: [] }]));
+  const h = createGraphHarness({ initialPrefs: { layout: "side", grouped: true }, storage: makeSnapshot({ current: "项目/a.md", global: { nodes, edges }, info }) });
+  await h.openDocument("ctx-1");
+  const mode = h.output.querySelector(".scope-select");
+  mode.value = "global";
+  mode.dispatchEvent({ type: "change" });
+
+  // Filter to folder "项目", so "资料/far.md" is not on canvas
+  h.output.querySelectorAll(".share-part").find((b) => b.title.startsWith("项目")).click();
+  const zoomIn = h.output.querySelector('button[aria-label="放大"]');
+  for (let i = 0; i < 4; i++) zoomIn.click();
+  const canvas = h.output.querySelector("svg.graph-canvas");
+  const before = canvas.getAttribute("viewBox").split(" ").map(Number);
+
+  // Click "far" from detail outbound pill -> detail switches to "far", but canvas must NOT pan to (920, 620)
+  const farPill = h.output.querySelectorAll(".graph-detail .pill-link").find((b) => b.textContent === "far");
+  assert.ok(farPill);
+  farPill.click();
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "far");
+  assert.deepEqual(canvas.getAttribute("viewBox").split(" ").map(Number), before, "被目录过滤隐藏的节点不在画布上，不应平移画布到空白位置");
+});
+
 test("0.2.1: search Enter/Shift+Enter cycles matches (ignoring IME composing), canvas gestures, and clearable folder filter pill", async () => {
   const nodes = [
     { id: "项目/甲.md", name: "甲", path: "项目/甲.md", group: "项目", x: 200, y: 200 },
