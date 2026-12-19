@@ -1,7 +1,7 @@
 // Slides detail view: the current document as 16:9 slides. Slides are split
 // on `---` (or before each h1/h2 when the note has no rule). In the panel it
 // shows the current slide and a list; in fullsize it is the presentation.
-import { slideKey, splitSlides, parseInline, headingText, safeUrl, slideLayout, kpiParts, footnoteDefinitions, listTag, slideContentFit } from "./core.js";
+import { slideKey, splitSlides, parseInline, headingText, safeUrl, slideLayout, kpiParts, footnoteDefinitions, listTag, slideContentFit, parsePageJump, visibleOverviewIndices } from "./core.js";
 import { resolveFence } from "./fence.js";
 import { scanSlides } from "./checks.js";
 import { customImageOrigin, fetchPresentationImage, presentationImageUrl } from "./remote-images.js";
@@ -85,6 +85,7 @@ function renderIcon(name) {
 const footnotes = { defs: new Map(), order: [] };
 const shownFootnotes = new Map();
 let shownKey = null;
+let trackStageEffects = true;
 
 // ---------- inline ----------
 function renderInline(parent, nodes) {
@@ -129,7 +130,7 @@ function renderInline(parent, nodes) {
         break;
       case "footnote": {
         const definition = footnotes.defs.get(node.id);
-        shownFootnotes.set(node.id, definition);
+        if (trackStageEffects) shownFootnotes.set(node.id, definition);
         if (definition === undefined) {
           parent.append(`[^${node.id}]`);
           break;
@@ -175,8 +176,9 @@ function renderInline(parent, nodes) {
           const img = el("img");
           img.alt = node.alt;
           const results = imageResults;
+          const reportStatus = trackStageEffects;
           const report = (status) => {
-            if (results !== imageResults || !img.isConnected || results.get(src) === status) return;
+            if (!reportStatus || results !== imageResults || !img.isConnected || results.get(src) === status) return;
             results.set(src, status);
             renderChecks();
           };
@@ -406,31 +408,39 @@ function renderTable(node) {
 }
 
 // ---------- slides ----------
-function renderSlide(slide) {
-  const { layout, tag } = slideLayout(slide.nodes);
-  const page = el("section", "slide layout-" + layout);
-  page.style.width = SLIDE_W + "px";
-  page.style.height = SLIDE_H + "px";
-  const content = el("div", "slide-content");
-  if (tag) content.append(el("div", "slide-tag", tag));
+function renderSlide(slide, { preview = false } = {}) {
+  const previousOrder = footnotes.order;
+  const previousTrack = trackStageEffects;
   footnotes.order = [];
-  renderChildren(content, slide.nodes);
-  if (layout === "split") {
-    // Title across the top, the rest in two columns.
-    const heading = content.querySelector(":scope > h1, :scope > h2");
-    const columns = el("div", "split-cols");
-    for (const child of [...content.children]) if (child !== heading && !child.classList.contains("slide-tag")) columns.append(child);
-    content.append(columns);
+  trackStageEffects = !preview;
+  try {
+    const { layout, tag } = slideLayout(slide.nodes);
+    const page = el("section", "slide layout-" + layout);
+    page.style.width = SLIDE_W + "px";
+    page.style.height = SLIDE_H + "px";
+    const content = el("div", "slide-content");
+    if (tag) content.append(el("div", "slide-tag", tag));
+    renderChildren(content, slide.nodes);
+    if (layout === "split") {
+      // Title across the top, the rest in two columns.
+      const heading = content.querySelector(":scope > h1, :scope > h2");
+      const columns = el("div", "split-cols");
+      for (const child of [...content.children]) if (child !== heading && !child.classList.contains("slide-tag")) columns.append(child);
+      content.append(columns);
+    }
+    if (footnotes.order.length) {
+      const list = el("ol", "footnotes");
+      for (const id of footnotes.order) list.append(inline("li", undefined, footnotes.defs.get(id)));
+      content.append(list);
+    }
+    const viewport = el("div", "slide-viewport");
+    viewport.append(content);
+    page.append(viewport);
+    return page;
+  } finally {
+    footnotes.order = previousOrder;
+    trackStageEffects = previousTrack;
   }
-  if (footnotes.order.length) {
-    const list = el("ol", "footnotes");
-    for (const id of footnotes.order) list.append(inline("li", undefined, footnotes.defs.get(id)));
-    content.append(list);
-  }
-  const viewport = el("div", "slide-viewport");
-  viewport.append(content);
-  page.append(viewport);
-  return page;
 }
 
 function fitContent(page) {
@@ -478,6 +488,12 @@ const empty = document.getElementById("empty");
 const checksPanel = document.getElementById("checks");
 const checksSummary = document.getElementById("checks-summary");
 const checksList = document.getElementById("checks-list");
+const overview = document.getElementById("overview");
+const overviewCount = document.getElementById("overview-count");
+const overviewGrid = document.getElementById("overview-grid");
+const overviewToggle = document.getElementById("overview-toggle");
+const overviewClose = document.getElementById("overview-close");
+const jumpHud = document.getElementById("jump-hud");
 
 function renderChecks() {
   const checks = scanSlides(state.slides, imageResults, imageOrigin);
@@ -557,16 +573,201 @@ function renderOutline(index) {
   );
 }
 
-const step = (delta) => show(state.index + delta);
+const step = (delta) => {
+  clearJump();
+  show(state.index + delta);
+};
 document.getElementById("prev").addEventListener("click", () => step(-1));
 document.getElementById("next").addEventListener("click", () => step(1));
 stage.addEventListener("click", (event) => {
-  if (!view.fullsize || event.target.closest("a, .is-scrollable .slide-viewport")) return;
+  if (!view.fullsize || overviewOpen || event.target.closest?.("a, .is-scrollable .slide-viewport")) return;
   step(event.clientX < window.innerWidth / 3 ? -1 : 1);
+});
+
+// ---------- direct page jump ----------
+let jumpBuffer = "";
+let jumpTimer = 0;
+
+function clearJump() {
+  jumpBuffer = "";
+  clearTimeout(jumpTimer);
+  jumpTimer = 0;
+  jumpHud.hidden = true;
+  jumpHud.textContent = "";
+}
+
+function updateJumpHud() {
+  if (!jumpBuffer) {
+    clearJump();
+    return;
+  }
+  jumpHud.textContent = `${jumpBuffer} / ${state.slides.length}`;
+  jumpHud.hidden = false;
+  clearTimeout(jumpTimer);
+  jumpTimer = setTimeout(clearJump, 2200);
+}
+
+function pushJumpDigit(digit) {
+  if (!state.slides.length || jumpBuffer.length >= 4) return;
+  jumpBuffer += digit;
+  updateJumpHud();
+}
+
+function commitJump() {
+  const target = parsePageJump(jumpBuffer, state.slides.length);
+  clearJump();
+  if (target === null) return;
+  if (overviewOpen) closeOverview();
+  show(target);
+}
+
+// ---------- slide overview (lazy thumbnails) ----------
+let overviewOpen = false;
+let overviewObserver = null;
+
+function scaleOverviewCard(card) {
+  const thumb = card.firstElementChild;
+  const slide = thumb?.firstElementChild;
+  if (!slide) return;
+  const width = thumb.getBoundingClientRect().width || card.getBoundingClientRect().width || 240;
+  slide.style.transform = `scale(${width / SLIDE_W})`;
+}
+
+function scaleOverviewThumbs() {
+  if (!overviewOpen) return;
+  for (const card of overviewGrid.children) {
+    if (card.dataset?.rendered) scaleOverviewCard(card);
+  }
+}
+
+function renderOverviewCard(card, index) {
+  if (card.dataset.rendered || !state.slides[index]) return;
+  const thumb = card.firstElementChild;
+  const page = renderSlide(state.slides[index], { preview: true });
+  page.classList.toggle("is-last", index === state.slides.length - 1);
+  thumb.replaceChildren(page);
+  card.dataset.rendered = "1";
+  scaleOverviewCard(card);
+}
+
+function closeOverview() {
+  overviewObserver?.disconnect();
+  overviewObserver = null;
+  overviewOpen = false;
+  overview.hidden = true;
+  document.body.classList.remove("is-overview");
+  overviewGrid.replaceChildren();
+}
+
+function openOverview() {
+  const total = state.slides.length;
+  if (!total) return;
+  overviewObserver?.disconnect();
+  overviewObserver = null;
+  overviewOpen = true;
+  overview.hidden = false;
+  document.body.classList.add("is-overview");
+  overviewCount.textContent = `${state.index + 1} / ${total}`;
+
+  const cards = state.slides.map((slide, i) => {
+    const card = el("button", "overview-card");
+    card.type = "button";
+    card.dataset.index = String(i);
+    card.classList.toggle("active", i === state.index);
+    const thumb = el("div", "overview-thumb");
+    const meta = el("div", "overview-meta");
+    meta.append(el("span", "overview-no", String(i + 1)), el("span", "overview-title", slide.title || "无标题"));
+    card.append(thumb, meta);
+    card.addEventListener("click", () => {
+      clearJump();
+      closeOverview();
+      show(i);
+    });
+    return card;
+  });
+  overviewGrid.replaceChildren(...cards);
+
+  const initial = new Set(visibleOverviewIndices(total, state.index, 12));
+  for (const i of initial) renderOverviewCard(cards[i], i);
+
+  if (typeof IntersectionObserver === "function") {
+    overviewObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const idx = Number(entry.target.dataset.index);
+        if (Number.isInteger(idx)) renderOverviewCard(entry.target, idx);
+        overviewObserver?.unobserve(entry.target);
+      }
+    }, { root: overviewGrid, rootMargin: "200px 0px" });
+    for (let i = 0; i < cards.length; i++) {
+      if (!initial.has(i)) overviewObserver.observe(cards[i]);
+    }
+  }
+
+  cards[state.index]?.scrollIntoView?.({ block: "nearest" });
+  requestAnimationFrame(scaleOverviewThumbs);
+}
+
+function toggleOverview() {
+  if (overviewOpen) closeOverview();
+  else openOverview();
+}
+
+overviewToggle.addEventListener("click", () => {
+  clearJump();
+  toggleOverview();
+});
+overviewClose.addEventListener("click", closeOverview);
+overview.addEventListener("click", (event) => {
+  if (event.target === overview || event.target === overviewGrid) closeOverview();
 });
 
 document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const tag = event.target?.tagName?.toLowerCase?.();
+  if (tag === "input" || tag === "textarea" || event.target?.isContentEditable) return;
+
+  if (event.key === "Escape") {
+    if (jumpBuffer) {
+      event.preventDefault();
+      event.stopPropagation();
+      clearJump();
+      return;
+    }
+    if (overviewOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeOverview();
+      return;
+    }
+    return;
+  }
+
+  if (event.key >= "0" && event.key <= "9" && state.slides.length) {
+    event.preventDefault();
+    pushJumpDigit(event.key);
+    return;
+  }
+  if (event.key === "Backspace" && jumpBuffer) {
+    event.preventDefault();
+    jumpBuffer = jumpBuffer.slice(0, -1);
+    updateJumpHud();
+    return;
+  }
+  if (event.key === "Enter" && jumpBuffer) {
+    event.preventDefault();
+    commitJump();
+    return;
+  }
+  if ((event.key === "o" || event.key === "O" || event.key === "g" || event.key === "G") && state.slides.length) {
+    event.preventDefault();
+    clearJump();
+    toggleOverview();
+    return;
+  }
+
+  if (overviewOpen) return;
+
   if (event.target.closest?.(".is-scrollable .slide-viewport") &&
       ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) return;
   const keys = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, " ": 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 };
@@ -575,9 +776,11 @@ document.addEventListener("keydown", (event) => {
     step(event.shiftKey && event.key === " " ? -1 : keys[event.key]);
   } else if (event.key === "Home") {
     event.preventDefault();
+    clearJump();
     show(0);
   } else if (event.key === "End") {
     event.preventDefault();
+    clearJump();
     show(state.slides.length - 1);
   }
 });
@@ -594,6 +797,7 @@ const ICONS = {
   stop: '<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor"/></svg>',
   prev: '<svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>',
   next: '<svg viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>',
+  grid: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="0.8"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="0.8"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="0.8"/><rect x="9" y="9" width="4.5" height="4.5" rx="0.8"/></svg>',
 };
 let toolbar = null;
 function ensureToolbar() {
@@ -603,6 +807,7 @@ function ensureToolbar() {
     buttons: [
       view.Button({ id: "prev", icon: ICONS.prev, tooltip: "上一页", onClick: () => step(-1) }),
       view.Button({ id: "play", role: "fullsize", icon: ICONS.play, activeIcon: ICONS.stop, tooltip: "全屏放映" }),
+      view.Button({ id: "overview", icon: ICONS.grid, tooltip: "页面总览", onClick: () => { clearJump(); toggleOverview(); } }),
       view.Button({ id: "next", icon: ICONS.next, tooltip: "下一页", onClick: () => step(1) }),
     ],
   });
@@ -616,6 +821,7 @@ view.onTheme?.((theme) => {
   state.theme = theme;
   document.documentElement.dataset.theme = theme?.dark ? "dark" : "light";
   show(state.index);
+  if (overviewOpen) openOverview();
 });
 document.documentElement.dataset.theme = view.theme?.dark ? "dark" : "light";
 
@@ -633,17 +839,21 @@ function applyDocument() {
   const { blocks, switched } = pendingDoc;
   pendingDoc = null;
   if (switched) {
+    clearJump();
+    if (overviewOpen) closeOverview();
     imageResults = new Map();
     remoteImages.clear();
     scrollablePages.clear();
     checksPanel.open = false;
   }
   state.slides = splitSlides(blocks || []);
+  if (!state.slides.length && overviewOpen) closeOverview();
   const index = switched ? 0 : Math.min(state.index, Math.max(0, state.slides.length - 1));
   renderChecks();
   footnotes.defs = footnoteDefinitions(blocks);
   renderOutline(index);
   ensureToolbar();
+  if (overviewOpen) openOverview();
   if (!switched && pageKey(index) === shownKey &&
       [...shownFootnotes].every(([id, text]) => footnotes.defs.get(id) === text)) return;
   show(index);
@@ -677,3 +887,4 @@ view.onDocument((doc) => {
 });
 
 new ResizeObserver(scaleStage).observe(stage);
+new ResizeObserver(scaleOverviewThumbs).observe(overviewGrid);

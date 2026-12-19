@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { splitSlides, parseInline, plainText, safeUrl, headingText, slideKey, footnoteDefinitions, slideContentFit } from "../advanced/ignorance.advanced/slides/core.js";
+import { splitSlides, parseInline, plainText, safeUrl, headingText, slideKey, footnoteDefinitions, slideContentFit, parsePageJump, visibleOverviewIndices } from "../advanced/ignorance.advanced/slides/core.js";
 
 const doc = "root";
 const b = (id, type, text, attrs = {}, parent = doc, depth = 0) => ({ id, type, text, attrs, depth, parent });
@@ -164,4 +164,24 @@ test("fits normal slides and scrolls at full size below the readable scale", () 
   assert.deepEqual(slideContentFit(800, 592), { scale: 0.74, scroll: false });
   assert.deepEqual(slideContentFit(200, 90), { scale: 0.45, scroll: false });
   assert.deepEqual(slideContentFit(201, 90), { scale: 1, scroll: true });
+});
+
+test("parsePageJump converts 1-based page input to 0-based index and rejects out-of-range values", () => {
+  assert.equal(parsePageJump("1", 10), 0);
+  assert.equal(parsePageJump("10", 10), 9);
+  assert.equal(parsePageJump("05", 10), 4);
+  assert.equal(parsePageJump("0", 10), null);
+  assert.equal(parsePageJump("11", 10), null);
+  assert.equal(parsePageJump("", 10), null);
+  assert.equal(parsePageJump("1a", 10), null);
+  assert.equal(parsePageJump("-1", 10), null);
+  assert.equal(parsePageJump("1", 0), null);
+});
+
+test("visibleOverviewIndices bounds initial rendered thumbnails around the current slide", () => {
+  assert.deepEqual(visibleOverviewIndices(0, 0, 12), []);
+  assert.deepEqual(visibleOverviewIndices(5, 2, 12), [0, 1, 2, 3, 4]);
+  assert.deepEqual(visibleOverviewIndices(100, 0, 12), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(visibleOverviewIndices(100, 50, 12), [44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55]);
+  assert.deepEqual(visibleOverviewIndices(100, 99, 12), [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99]);
 });

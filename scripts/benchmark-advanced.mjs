@@ -4,7 +4,7 @@ import { lintMarkdown } from "../advanced/ignorance.advanced/format/lint.js";
 import { calculateTable } from "../advanced/ignorance.advanced/format/table-formula.js";
 import { parseTable, renderTable, sortRows } from "../advanced/ignorance.advanced/format/table-tools.js";
 import { scanSlides } from "../advanced/ignorance.advanced/slides/checks.js";
-import { splitSlides } from "../advanced/ignorance.advanced/slides/core.js";
+import { splitSlides, visibleOverviewIndices, slideLayout, parseInline, headingText } from "../advanced/ignorance.advanced/slides/core.js";
 import { parseChart } from "../advanced/ignorance.advanced/slides/chart-source.js";
 import { renderChartSvg } from "../advanced/ignorance.advanced/slides/charts.js";
 
@@ -83,6 +83,18 @@ const chartSources = ["bar", "line", "area", "stacked", "pie", "donut", "scatter
 const chartTheme = { dark: false, accent: "#3b6fd8", foreground: "#222222", background: "#ffffff", border: "#dddddd" };
 cases.push(measure("图表解析与 SVG 绘制", "8 种类型 × 12 行 × 3 系列", () => chartSources.map((source) => renderChartSvg(parseChart(source), chartTheme))));
 cases.push(measure("演示检查扫描", "100 页 / 600 块 / 300 条检查结果", () => scanSlides(mixedSlides)));
+for (const count of [10, 100]) {
+  const sampleSlides = mixedSlides.slice(0, count);
+  cases.push(measure("总览可见页准备（最多 12 页）", `${count} 页文档`, () => {
+    const indices = visibleOverviewIndices(sampleSlides.length, 0, 12);
+    return indices.map((i) => {
+      const slide = sampleSlides[i];
+      const layout = slideLayout(slide.nodes);
+      const inlineNodes = slide.nodes.map((n) => (n.text ? parseInline(n.type === "heading" ? headingText(n) : n.text) : []));
+      return { i, layout, inlineNodes };
+    });
+  }));
+}
 
 console.log(JSON.stringify({
   environment: { cpu: cpus()[0]?.model, os: `${platform()} ${release()}`, arch: arch(), node: process.version },

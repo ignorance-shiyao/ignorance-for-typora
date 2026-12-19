@@ -187,3 +187,22 @@ export function slideContentFit(needed, available) {
   const scale = needed > available ? available / needed : 1;
   return scale < 0.45 ? { scale: 1, scroll: true } : { scale, scroll: false };
 }
+
+// 1-based page number input -> 0-based slide index, or null when out of range.
+export function parsePageJump(input, total) {
+  if (!Number.isInteger(total) || total <= 0) return null;
+  const text = String(input ?? "").trim();
+  if (!/^\d+$/.test(text)) return null;
+  const page = Number.parseInt(text, 10);
+  return page >= 1 && page <= total ? page - 1 : null;
+}
+
+// Initial window of slide indices to render around the active slide in overview.
+export function visibleOverviewIndices(total, currentIndex = 0, visibleCount = 12) {
+  if (!Number.isInteger(total) || total <= 0) return [];
+  const count = Math.max(1, Math.min(total, visibleCount));
+  const clamped = Math.max(0, Math.min(total - 1, currentIndex));
+  let start = Math.max(0, clamped - Math.floor(count / 2));
+  if (start + count > total) start = total - count;
+  return Array.from({ length: count }, (_, i) => start + i);
+}
