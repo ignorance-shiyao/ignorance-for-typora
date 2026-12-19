@@ -65,8 +65,8 @@ gantt
 ## Mermaid 超范围回退
 
 ```mermaid
-classDiagram
-  Document <|-- SlideDeck
+erDiagram
+  DOCUMENT ||--o{ SLIDE : contains
 ```
 
 ---

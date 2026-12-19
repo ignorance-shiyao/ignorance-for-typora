@@ -12,7 +12,7 @@ test("reports table dimensions, long code, unsupported diagrams, invalid charts 
   const checks = scanSlides([slide([
     block("table", "table", "", {}, Array(16).fill(row)),
     block("fences", "code", "line\n".repeat(21), { lang: "js" }),
-    block("fences", "diagram", "%% comment\nclassDiagram", { lang: "mermaid" }),
+    block("fences", "diagram", "%% comment\nerDiagram", { lang: "mermaid" }),
     block("fences", "chart", "甲, 非数字", { lang: "chart" }),
     block("paragraph", "image", "**![本地](./example.png)**"),
     block("fences", "plain", "![代码中的链接](local.png)", { lang: "text" }),

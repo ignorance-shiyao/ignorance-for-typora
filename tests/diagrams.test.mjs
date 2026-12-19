@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { parseSequence, renderSequenceSvg } from "../advanced/ignorance.advanced/slides/sequence.js";
 import { parseGantt, renderGanttSvg } from "../advanced/ignorance.advanced/slides/gantt.js";
 import { parseState, renderStateSvg } from "../advanced/ignorance.advanced/slides/state.js";
+import { parseClassDiagram, renderClassSvg } from "../advanced/ignorance.advanced/slides/class-diagram.js";
 import { parsePie, renderMermaidSvg } from "../advanced/ignorance.advanced/slides/diagrams.js";
 
 const light = { dark: false, accent: "#123456", foreground: "#111111", background: "#ffffff", border: "#dddddd" };
@@ -136,13 +137,52 @@ test("state: unsupported composite states and invalid syntax fail readably", () 
   assert.throws(() => parseState("stateDiagram-v2"), /没有状态或转移/);
 });
 
+test("classDiagram: parses classes, stereotypes, members and relations and renders UML boxes", () => {
+  const src = `classDiagram
+  class Document {
+    <<abstract>>
+    +string title
+    +save()
+  }
+  class SlideDeck {
+    -int index
+    +next()
+  }
+  Document <|-- SlideDeck : 派生
+  SlideDeck *-- Slide : 包含`;
+  const g = parseClassDiagram(src);
+  assert.equal(g.classes.length, 3);
+  const doc = g.classes.find((c) => c.name === "Document");
+  assert.equal(doc.stereotype, "abstract");
+  assert.deepEqual(doc.fields, ["+string title"]);
+  assert.deepEqual(doc.methods, ["+save()"]);
+  assert.equal(g.relations.length, 2);
+  assert.equal(g.relations[0].label, "派生");
+
+  const svg = renderClassSvg(src, light);
+  assert.match(svg, /^<svg[\s\S]*<\/svg>$/);
+  assert.match(svg, /&lt;&lt;abstract&gt;&gt;/);
+  assert.match(svg, />Document</);
+  assert.match(svg, />\+save\(\)</);
+  assert.match(svg, />派生</);
+  assert.match(svg, />包含</);
+});
+
+test("classDiagram: unbalanced braces and invalid syntax fail readably", () => {
+  assert.throws(() => parseClassDiagram("classDiagram\n  class A {\n    +x"), /未闭合/);
+  assert.throws(() => parseClassDiagram("classDiagram\n  }"), /多出一个/);
+  assert.throws(() => parseClassDiagram("classDiagram\n  A ??? B"), /无法解析类图/);
+  assert.throws(() => parseClassDiagram("classDiagram"), /没有类或关系/);
+});
+
 test("dispatcher: routes by diagram type and rejects the rest", () => {
   assert.match(renderMermaidSvg("graph LR\n A-->B", light), /^<svg/);
   assert.match(renderMermaidSvg("sequenceDiagram\n A->>B: hi", light), /^<svg/);
   assert.match(renderMermaidSvg('pie\n "a" : 1\n "b" : 2', light), /a 33\.3%/);
   assert.match(renderMermaidSvg("gantt\n dateFormat YYYY-MM-DD\n a :2026-11-01, 2d", light), /^<svg/);
   assert.match(renderMermaidSvg("stateDiagram-v2\n [*] --> A\n A --> [*]", light), /^<svg/);
-  for (const unsupported of ["classDiagram\n A <|-- B", "erDiagram\n A ||--o{ B : has"]) {
-    assert.throws(() => renderMermaidSvg(unsupported, light), /流程图、序列图、饼图、甘特图和状态图/);
+  assert.match(renderMermaidSvg("classDiagram\n A <|-- B", light), /^<svg/);
+  for (const unsupported of ["erDiagram\n A ||--o{ B : has", "mindmap\n root((A))"]) {
+    assert.throws(() => renderMermaidSvg(unsupported, light), /流程图、序列图、饼图、甘特图、状态图和类图/);
   }
 });
