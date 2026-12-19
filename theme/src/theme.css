@@ -321,7 +321,7 @@
   line-height: 1.5;
   vertical-align: 0.08em;
 }
-:is(.ty-document, .typora-export) del {
+:is(.ty-document, .typora-export) del:not(.md-critic) {
   color: var(--color-del);
 }
 
@@ -635,8 +635,14 @@
 
 
 @media print {
-  :is(.ty-document, .typora-export) :is(.md-blockquote, .md-alert, .md-custom-container) {
+  :is(.ty-document, .typora-export) :is(.md-heading, h1, h2, h3, h4, h5, h6) {
+    break-after: avoid;
+  }
+  :is(.ty-document, .typora-export) :is(.md-blockquote, .md-alert, .md-custom-container, .md-fences, pre, figure, img, tr) {
     break-inside: avoid;
+  }
+  :is(.ty-document, .typora-export) thead {
+    display: table-header-group;
   }
 }
 
