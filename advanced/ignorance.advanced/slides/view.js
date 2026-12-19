@@ -1,7 +1,7 @@
 // Slides detail view: the current document as 16:9 slides. Slides are split
 // on `---` (or before each h1/h2 when the note has no rule). In the panel it
 // shows the current slide and a list; in fullsize it is the presentation.
-import { slideKey, splitSlides, parseInline, headingText, safeUrl, slideLayout, kpiParts, footnoteDefinitions, listTag, slideContentFit, parsePageJump, visibleOverviewIndices } from "./core.js";
+import { slideKey, splitSlides, parseInline, headingText, safeUrl, slideLayout, kpiParts, footnoteDefinitions, listTag, slideContentFit, parsePageJump, visibleOverviewIndices, slideNotes } from "./core.js";
 import { resolveFence } from "./fence.js";
 import { scanSlides } from "./checks.js";
 import { customImageOrigin, fetchPresentationImage, presentationImageUrl } from "./remote-images.js";
@@ -494,6 +494,14 @@ const overviewGrid = document.getElementById("overview-grid");
 const overviewToggle = document.getElementById("overview-toggle");
 const overviewClose = document.getElementById("overview-close");
 const jumpHud = document.getElementById("jump-hud");
+const notesPanel = document.getElementById("notes");
+const notesBody = document.getElementById("notes-body");
+
+function renderNotes(slide) {
+  const entries = slide ? slideNotes(slide.nodes) : [];
+  notesPanel.hidden = entries.length === 0;
+  notesBody.replaceChildren(...entries.map((text) => el("p", undefined, text)));
+}
 
 function renderChecks() {
   const checks = scanSlides(state.slides, imageResults, imageOrigin);
@@ -543,6 +551,7 @@ function show(index, { reveal = false } = {}) {
     stage.replaceChildren();
     counter.textContent = "";
     outline.replaceChildren();
+    renderNotes(null);
     return;
   }
   state.index = Math.max(0, Math.min(index, total - 1));
@@ -556,6 +565,7 @@ function show(index, { reveal = false } = {}) {
   contentObserver.observe(page.querySelector(".slide-content"));
   scaleStage();
   counter.textContent = `${state.index + 1} / ${total}`;
+  renderNotes(state.slides[state.index]);
   for (const [i, item] of [...outline.children].entries()) item.classList.toggle("active", i === state.index);
   if (reveal && state.slides[state.index].firstId) view.reveal?.({ blockId: state.slides[state.index].firstId });
 }

@@ -164,6 +164,18 @@ export function slideLayout(nodes) {
   return { layout: coverLike ? "cover" : "default", tag: "" };
 }
 
+// `<!-- note: ... -->` anywhere in a slide holds speaker notes shown only in
+// the sidebar preview, never on the rendered slide.
+export function slideNotes(nodes) {
+  const notes = [];
+  for (const node of nodes || []) {
+    if (node.type !== "html_block") continue;
+    const m = /^<!--\s*note:\s*([\s\S]*?)\s*-->$/i.exec(String(node.text || "").trim());
+    if (m && m[1].trim()) notes.push(m[1].trim());
+  }
+  return notes;
+}
+
 // The pieces of a `::: kpi` item: "**+38%** 远程协作渗透率" -> value + label.
 export function kpiParts(markdown) {
   const m = /^\s*(\*\*|__)(.+?)\1\s*(.*)$/.exec(String(markdown || ""));

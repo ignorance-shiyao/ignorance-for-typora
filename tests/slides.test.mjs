@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { splitSlides, parseInline, plainText, safeUrl, headingText, slideKey, footnoteDefinitions, slideContentFit, parsePageJump, visibleOverviewIndices } from "../advanced/ignorance.advanced/slides/core.js";
+import { splitSlides, parseInline, plainText, safeUrl, headingText, slideKey, footnoteDefinitions, slideContentFit, parsePageJump, visibleOverviewIndices, slideNotes } from "../advanced/ignorance.advanced/slides/core.js";
 
 const doc = "root";
 const b = (id, type, text, attrs = {}, parent = doc, depth = 0) => ({ id, type, text, attrs, depth, parent });
@@ -184,4 +184,18 @@ test("visibleOverviewIndices bounds initial rendered thumbnails around the curre
   assert.deepEqual(visibleOverviewIndices(100, 0, 12), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.deepEqual(visibleOverviewIndices(100, 50, 12), [44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55]);
   assert.deepEqual(visibleOverviewIndices(100, 99, 12), [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99]);
+});
+
+test("slideNotes extracts note comments without affecting layout or ordinary comments", async () => {
+  const { slideLayout } = await import("../advanced/ignorance.advanced/slides/core.js");
+  const nodes = [
+    b("l", "html_block", "<!-- layout: split | 复盘 -->"),
+    b("h", "heading", "## 进度", { level: 2 }),
+    b("c", "html_block", "<!-- 普通注释 -->"),
+    b("n1", "html_block", "<!-- note: 强调核心指标变化 -->"),
+    b("n2", "html_block", "<!-- NOTE:\n第一点\n第二点\n-->"),
+    b("n3", "html_block", "<!-- note:   -->"),
+  ];
+  assert.deepEqual(slideNotes(nodes), ["强调核心指标变化", "第一点\n第二点"]);
+  assert.deepEqual(slideLayout(nodes), { layout: "split", tag: "复盘" });
 });

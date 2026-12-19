@@ -69,7 +69,7 @@ async function openSlides(t) {
   doc.getElementById = (id) => {
     if (!elements.has(id)) {
       const el = new Element();
-      if (id === "overview" || id === "jump-hud" || id === "checks" || id === "empty") el.hidden = true;
+      if (id === "overview" || id === "jump-hud" || id === "checks" || id === "empty" || id === "notes") el.hidden = true;
       elements.set(id, el);
     }
     return elements.get(id);
@@ -101,6 +101,8 @@ async function openSlides(t) {
     overview: doc.getElementById("overview"),
     overviewGrid: doc.getElementById("overview-grid"),
     jumpHud: doc.getElementById("jump-hud"),
+    notes: doc.getElementById("notes"),
+    notesBody: doc.getElementById("notes-body"),
     observed,
     next() { doc.getElementById("next").dispatchEvent(new Event("click")); },
     press(key, extra = {}) {
@@ -272,4 +274,21 @@ test("jump HUD clears after timeout and overview closes on document switch or em
   assert.equal(overview.hidden, false);
   update([]);
   assert.equal(overview.hidden, true);
+});
+
+test("speaker notes show only in the sidebar preview and stay off the slide stage", async (t) => {
+  const { stage, notes, notesBody, next, update } = await openSlides(t);
+  update([
+    page("1", "首页正文"),
+    block("n1", "html_block", "<!-- note: 开场问候并介绍背景 -->"),
+    separator,
+    page("2", "第二页无备注"),
+  ]);
+  assert.doesNotMatch(stage.textContent, /开场问候/);
+  assert.equal(notes.hidden, false);
+  assert.match(notesBody.textContent, /开场问候并介绍背景/);
+
+  next();
+  assert.equal(notes.hidden, true);
+  assert.equal(notesBody.textContent, "");
 });

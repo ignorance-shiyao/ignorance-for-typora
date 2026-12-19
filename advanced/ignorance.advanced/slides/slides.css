@@ -73,12 +73,21 @@ body {
 #checks button:hover { background: var(--tint); }
 #checks .check-location { display: block; color: var(--muted); }
 
+#notes {
+  flex: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg);
+}
+.notes-title { color: var(--muted); font-size: 11px; font-weight: 600; margin-bottom: 4px; }
+#notes-body { display: flex; flex-direction: column; gap: 6px; max-height: 22vh; overflow: auto; }
+#notes-body p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* Fullsize: the stage is the presentation. */
 /* The desk around the slide: the paper colour, a shade deeper, never black. */
 body.is-fullsize { padding: 0; gap: 0; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
 [data-theme="dark"] body.is-fullsize { background: color-mix(in srgb, #000 22%, var(--bg)); }
 body.is-fullsize .bar,
 body.is-fullsize #checks,
+body.is-fullsize #notes,
 body.is-fullsize #outline { display: none; }
 body.is-fullsize #stage {
   flex: 1; height: auto; border: 0; border-radius: 0;
