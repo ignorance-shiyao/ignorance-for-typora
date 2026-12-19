@@ -50,6 +50,7 @@
     "onCommand:table-recalculate",
     "onCommand:table-total",
     "onCommand:table-transpose",
+    "onCommand:table-to-chart",
     "onCommand:table-csv-convert"
   ],
   "contributes": {
@@ -135,6 +136,11 @@
         "category": "表格"
       },
       {
+        "id": "table-to-chart",
+        "title": "表格：生成图表",
+        "category": "表格"
+      },
+      {
         "id": "table-csv-convert",
         "title": "表格：将选中的 CSV 转为表格",
         "category": "表格"
@@ -183,6 +189,10 @@
         {
           "command": "table-transpose",
           "when": "blockType == 'table_cell'"
+        },
+        {
+          "command": "table-to-chart",
+          "when": "blockType == 'table_cell'"
         }
       ],
       "inlinePalette": [
@@ -203,6 +213,9 @@
         },
         {
           "command": "table-transpose"
+        },
+        {
+          "command": "table-to-chart"
         },
         {
           "command": "table-csv-convert"

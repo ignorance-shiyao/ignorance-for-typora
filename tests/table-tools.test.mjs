@@ -119,7 +119,7 @@ test("table commands leave the document untouched when the caret is outside a ta
     },
     ui: { toast: (message) => messages.push(message) },
   }, []);
-  for (const id of ["table-sort-asc", "table-sort-desc", "table-recalculate", "table-total", "table-transpose"]) {
+  for (const id of ["table-sort-asc", "table-sort-desc", "table-recalculate", "table-total", "table-transpose", "table-to-chart"]) {
     await commands.get(id)();
     assert.equal(markdown, original);
     assert.equal(messages.at(-1), "请将光标放在表格内");
@@ -136,7 +136,7 @@ test("the inline palette lists table commands without a block type condition and
   assert.ok(entries.length >= 5);
   for (const entry of entries) assert.equal(entry.when, undefined, entry.command);
   const tableCommands = manifest.contributes.commands.filter((c) => c.id.startsWith("table-"));
-  assert.equal(tableCommands.length, 6);
+  assert.equal(tableCommands.length, 7);
   for (const cmd of tableCommands) {
     assert.match(cmd.title, /^表格：/, `${cmd.id} title should start with 表格：`);
   }
@@ -348,4 +348,69 @@ test("CSV preserves 18-digit and zero-prefixed identifiers and escapes markup", 
   const { csvToTable } = await import("../advanced/ignorance.advanced/format/table-tools.js");
   const csv = '编号,备注\r\n123456789012345678,"第一行\r\n第二行 | <标签> &lt;"\r\n0000123,普通\r\n\r\n';
   assert.equal(csvToTable(csv), "| 编号 | 备注 |\n| --- | --- |\n| 123456789012345678 | 第一行\u2028第二行 \\| \\<标签\\> \\&lt; |\n| 0000123 | 普通 |");
+});
+
+test("tableToChart generates a chart fence parseable by parseChart and rejects non-numeric cells", async () => {
+  const { tableToChart } = await import("../advanced/ignorance.advanced/format/table-tools.js");
+  const { parseChart } = await import("../advanced/ignorance.advanced/slides/chart-source.js");
+  const table = parseTable("| 月份 | 收入 | 成本 |\n| --- | ---: | ---: |\n| 1月 | 1,200 | 800 |\n| 2月 | 1,500 | 950 |");
+  const fence = tableToChart(table);
+  assert.match(fence, /^```chart\ntype: bar\nseries: 收入, 成本\n1月, 1200, 800\n2月, 1500, 950\n```$/);
+  const body = fence.replace(/^```chart\n|\n```$/g, "");
+  const parsed = parseChart(body);
+  assert.deepEqual(parsed.xAxis.data, ["1月", "2月"]);
+  assert.deepEqual(parsed.series.map((s) => ({ name: s.name, data: s.data })), [
+    { name: "收入", data: [1200, 1500] },
+    { name: "成本", data: [800, 950] },
+  ]);
+
+  assert.throws(() => tableToChart(parseTable("| 名称 | 值 |\n| --- | --- |\n| 甲 | 非数字 |")), /第 1 行第 2 列/);
+  assert.throws(() => tableToChart(parseTable("| 名称 | 值 |\n| --- | --- |\n| 甲 |  |")), /第 1 行第 2 列/);
+  assert.throws(() => tableToChart(parseTable("| 名称 | 值 |\n| --- | --- |\n|  | 10 |")), /第 1 行第 1 列/);
+  assert.throws(() => tableToChart(parseTable("| 名称 | 值 |\n| --- | --- |\n| 甲,乙 | 10 |")), /分隔符/);
+  assert.throws(() => tableToChart(parseTable("| 名称 |\n| --- |\n| 甲 |")), /至少需要两列/);
+  assert.throws(() => tableToChart(parseTable("| 名称 | 值 |\n| --- | --- |")), /至少需要一行数据/);
+});
+
+test("table-to-chart inserts chart below table and comments, excludes marked total row, and aborts on invalid cells", async () => {
+  const { registerTableCommands } = await import("../advanced/ignorance.advanced/format/table-commands.js");
+  const { findTables } = await import("../advanced/ignorance.advanced/format/table-tools.js");
+  const makeHost = (initial) => {
+    let markdown = initial;
+    const writes = [];
+    const notices = [];
+    const commands = new Map();
+    registerTableCommands({
+      commands: { register: (id, run) => commands.set(id, run) },
+      editor: {
+        getSelection: () => ({ anchor: { blockId: "cell" } }),
+        getMarkdown: () => markdown,
+        replaceDocument: (next) => { writes.push(next); markdown = next; },
+      },
+      document: {
+        getBlocks: () => [
+          { id: "table", type: "table", text: findTables(markdown)[0].source },
+          { id: "cell", type: "tableCell", parent: "table", attrs: { columnIndex: 1 } },
+        ],
+      },
+      ui: { toast: (msg) => notices.push(msg) },
+    }, []);
+    return { commands, writes, notices, read: () => markdown };
+  };
+
+  const doc = "前言\n\n| 项目 | 数值 |\n| --- | ---: |\n| 甲 | 10 |\n| 乙 | 20 |\n\n后记";
+  const host = makeHost(doc);
+  await host.commands.get("table-total")();
+  host.writes.length = 0;
+  await host.commands.get("table-to-chart")();
+  assert.equal(host.writes.length, 1);
+  assert.match(host.read(), /<!-- ignorance-advanced-total: [^\n]+ -->\n\n```chart\ntype: bar\nseries: 数值\n甲, 10\n乙, 20\n```\n\n后记$/);
+  assert.doesNotMatch(host.read().split("```chart")[1], /合计/);
+
+  const badDoc = "| 项目 | 数值 |\n| --- | ---: |\n| 甲 | 10 |\n| 乙 | 备注 |";
+  const badHost = makeHost(badDoc);
+  await badHost.commands.get("table-to-chart")();
+  assert.equal(badHost.writes.length, 0);
+  assert.equal(badHost.read(), badDoc);
+  assert.match(badHost.notices.at(-1), /第 2 行第 2 列/);
 });

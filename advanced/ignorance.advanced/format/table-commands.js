@@ -1,10 +1,10 @@
 import { calculateTable, canSortWithFormula } from "./table-formula.js";
-import { appendTotal, csvToTable, findTables, parseTable, renderTable, sortRows, transposeTable } from "./table-tools.js";
+import { appendTotal, csvToTable, findTables, parseTable, renderTable, sortRows, tableToChart, transposeTable } from "./table-tools.js";
 
 const FORMULA = /^(?:\r\n|\r|\n)[ \t\r\n]*<!--\s*tblfm\s*:\s*([^\r\n]*?)\s*-->/;
 const FORMULA_START = /^(?:\r\n|\r|\n)[ \t\r\n]*<!--\s*tblfm\s*:/;
 const TOTAL_MARKER = /^(?:\r\n|\r|\n)[ \t\r\n]*<!-- ignorance-advanced-total: ([^\r\n]*?) -->/;
-const ACTIONS = ["table-sort-asc", "table-sort-desc", "table-recalculate", "table-total", "table-transpose"];
+const ACTIONS = ["table-sort-asc", "table-sort-desc", "table-recalculate", "table-total", "table-transpose", "table-to-chart"];
 
 function selectionTable(blocks, anchor) {
   const byId = new Map(blocks.map((block) => [block.id, block]));
@@ -92,6 +92,19 @@ async function applyTable(api, action) {
     if (hasFormula) return api.ui.toast("带 tblfm 公式的表格不能转置");
     replacement = transposeTable(table);
     if (marker) suffix = afterTable.slice(marker[0].length);
+  } else if (action === "table-to-chart") {
+    if (marker && !hasTotal) return api.ui.toast("无法确认合计行，请检查表格下方的合计标记");
+    const data = hasTotal ? { ...table, rows: table.rows.slice(0, -1) } : table;
+    let chart;
+    try {
+      chart = tableToChart(data);
+    } catch (error) {
+      return api.ui.toast(error.message);
+    }
+    const insertAt = markerStart + (marker?.[0].length ?? 0);
+    replacement = source;
+    suffix = afterTable.slice(0, insertAt) + table.ending + table.ending + chart + afterTable.slice(insertAt);
+    sortMessage = "已在表格下方生成图表";
   } else {
     if (hasFormula && (formula === undefined || !canSortWithFormula(formula, table.header.length))) {
       return api.ui.toast("无法确认排序后公式仍有效，请检查 tblfm 公式");

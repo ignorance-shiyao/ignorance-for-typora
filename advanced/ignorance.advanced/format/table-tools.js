@@ -105,6 +105,31 @@ export function transposeTable(table) {
   return [renderRow(rows[0]), renderRow(rows[0].map(() => "---")), ...rows.slice(1).map(renderRow)].join(table.ending);
 }
 
+export function tableToChart(table, type = "bar") {
+  if (!table || table.header.length < 2) throw new Error("生成图表至少需要两列（首列名称与至少一列数值）");
+  if (!table.rows.length) throw new Error("生成图表至少需要一行数据");
+  const lines = ["```chart", `type: ${type}`];
+  const seriesNames = table.header.slice(1).map((name) => name.trim());
+  if (seriesNames.some(Boolean)) {
+    lines.push(`series: ${seriesNames.map((name, i) => (name || `系列 ${i + 1}`).replace(/,/g, "，")).join(", ")}`);
+  }
+  for (let rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
+    const row = table.rows[rowIndex];
+    const label = (row[0] ?? "").trim();
+    if (!label) throw new Error(`第 ${rowIndex + 1} 行第 1 列名称不能为空`);
+    if (/[,\t|]/.test(label)) throw new Error(`第 ${rowIndex + 1} 行第 1 列名称不能包含逗号、制表符或竖线分隔符`);
+    const values = [];
+    for (let col = 1; col < table.header.length; col++) {
+      const value = numericCell(row[col] ?? "");
+      if (!Number.isFinite(value)) throw new Error(`第 ${rowIndex + 1} 行第 ${col + 1} 列不是有效数字`);
+      values.push(String(value));
+    }
+    lines.push(`${label}, ${values.join(", ")}`);
+  }
+  lines.push("```");
+  return lines.join(table.ending || "\n");
+}
+
 export function csvToTable(csv) {
   const rows = [];
   let row = [];
