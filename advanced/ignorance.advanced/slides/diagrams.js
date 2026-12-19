@@ -1,9 +1,10 @@
 // Dispatches a ```mermaid fence to the built-in renderers (not the Mermaid library): flowchart / graph,
-// sequenceDiagram, pie and gantt. Any other diagram type throws a readable
+// sequenceDiagram, pie, gantt and stateDiagram. Any other diagram type throws a readable
 // error and the slide shows the source instead.
 import { renderFlowSvg } from "./flow.js";
 import { renderSequenceSvg } from "./sequence.js";
 import { renderGanttSvg } from "./gantt.js";
+import { renderStateSvg } from "./state.js";
 import { renderChartSvg } from "./charts.js";
 
 // `pie [showData]`, optional `title X`, then `"label" : value` lines.
@@ -25,7 +26,7 @@ export function parsePie(source) {
 
 export function mermaidKind(source) {
   const first = String(source).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith("%%")) || "";
-  return /^(graph|flowchart|sequenceDiagram|pie|gantt)\b/i.exec(first)?.[1].toLowerCase();
+  return /^(graph|flowchart|sequenceDiagram|pie|gantt|stateDiagram-v2|stateDiagram)\b/i.exec(first)?.[1].toLowerCase();
 }
 
 export function renderMermaidSvg(source, theme) {
@@ -34,5 +35,6 @@ export function renderMermaidSvg(source, theme) {
   if (kind === "sequencediagram") return renderSequenceSvg(source, theme);
   if (kind === "pie") return renderChartSvg(parsePie(source), theme, { width: 960, height: 460 });
   if (kind === "gantt") return renderGanttSvg(source, theme);
-  throw new Error("演示里支持流程图、序列图、饼图和甘特图，其他 Mermaid 图显示为源码。");
+  if (kind === "statediagram" || kind === "statediagram-v2") return renderStateSvg(source, theme);
+  throw new Error("演示里支持流程图、序列图、饼图、甘特图和状态图，其他 Mermaid 图显示为源码。");
 }

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseSequence, renderSequenceSvg } from "../advanced/ignorance.advanced/slides/sequence.js";
 import { parseGantt, renderGanttSvg } from "../advanced/ignorance.advanced/slides/gantt.js";
+import { parseState, renderStateSvg } from "../advanced/ignorance.advanced/slides/state.js";
 import { parsePie, renderMermaidSvg } from "../advanced/ignorance.advanced/slides/diagrams.js";
 
 const light = { dark: false, accent: "#123456", foreground: "#111111", background: "#ffffff", border: "#dddddd" };
@@ -100,12 +101,48 @@ test("pie: title, showData and quoted or bare labels", () => {
   assert.throws(() => parsePie("pie\n oops"), /无法解析饼图/);
 });
 
+test("state: parses start/end pseudo-states, aliases, descriptions and transitions", () => {
+  const src = `stateDiagram-v2
+  direction LR
+  state "待审核" as Pending
+  Pending : 等待负责人确认
+  [*] --> Draft
+  Draft --> Pending : 提交
+  Pending --> Draft : 退回
+  Pending --> Done : 通过
+  Done --> [*]`;
+  const g = parseState(src);
+  assert.equal(g.dir, "LR");
+  assert.equal(g.nodes.find((n) => n.id === "__start__")?.kind, "start");
+  assert.equal(g.nodes.find((n) => n.id === "__end__")?.kind, "end");
+  const pending = g.nodes.find((n) => n.id === "Pending");
+  assert.equal(pending.label, "待审核");
+  assert.deepEqual(pending.notes, ["等待负责人确认"]);
+  assert.equal(g.edges.length, 5);
+  assert.equal(g.edges[1].label, "提交");
+
+  const svg = renderStateSvg(src, light);
+  assert.match(svg, /^<svg[\s\S]*<\/svg>$/);
+  assert.match(svg, />待审核</);
+  assert.match(svg, />等待负责人确认</);
+  assert.match(svg, />提交</);
+  assert.match(svg, />退回</);
+  assert.ok((svg.match(/marker-end=/g) || []).length === 5);
+});
+
+test("state: unsupported composite states and invalid syntax fail readably", () => {
+  assert.throws(() => parseState("stateDiagram-v2\n  state Active {\n    [*] --> Run\n  }"), /暂不支持复合状态/);
+  assert.throws(() => parseState("stateDiagram-v2\n  A ??? B"), /无法解析状态图/);
+  assert.throws(() => parseState("stateDiagram-v2"), /没有状态或转移/);
+});
+
 test("dispatcher: routes by diagram type and rejects the rest", () => {
   assert.match(renderMermaidSvg("graph LR\n A-->B", light), /^<svg/);
   assert.match(renderMermaidSvg("sequenceDiagram\n A->>B: hi", light), /^<svg/);
   assert.match(renderMermaidSvg('pie\n "a" : 1\n "b" : 2', light), /a 33\.3%/);
   assert.match(renderMermaidSvg("gantt\n dateFormat YYYY-MM-DD\n a :2026-11-01, 2d", light), /^<svg/);
-  for (const unsupported of ["classDiagram\n A <|-- B", "erDiagram\n A ||--o{ B : has", "stateDiagram-v2\n [*] --> A"]) {
-    assert.throws(() => renderMermaidSvg(unsupported, light), /流程图、序列图、饼图和甘特图/);
+  assert.match(renderMermaidSvg("stateDiagram-v2\n [*] --> A\n A --> [*]", light), /^<svg/);
+  for (const unsupported of ["classDiagram\n A <|-- B", "erDiagram\n A ||--o{ B : has"]) {
+    assert.throws(() => renderMermaidSvg(unsupported, light), /流程图、序列图、饼图、甘特图和状态图/);
   }
 });
