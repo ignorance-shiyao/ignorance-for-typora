@@ -983,7 +983,7 @@ function build() {
   const fitButton = control("button", { type: "button", title: "适应画布" });
   fitButton.setAttribute("aria-label", "适应画布");
   fitButton.append(icon("fit"));
-  fitButton.addEventListener("click", () => { state.view = undefined; draw(); });
+  fitButton.addEventListener("click", () => { stopPan(); state.view = undefined; draw(); });
   zoom.append(fitButton);
   dockBox = control("div", { className: "graph-dock" });
   emptyBox = control("div", { className: "graph-empty", title: "没有可显示的笔记", hidden: true });
@@ -1028,6 +1028,7 @@ function bindMini() {
     draw();
   };
   miniBox.addEventListener("pointerdown", (event) => {
+    stopPan();
     miniBox.setPointerCapture(event.pointerId);
     move(event);
     const drag = (next) => move(next);
@@ -1090,6 +1091,7 @@ sdk.onFullsize?.(({ fullsize }) => {
 });
 
 function zoomBy(factor) {
+  stopPan();
   const view = state.view;
   const { size } = shown();
   const width = Math.min(size.width * 4, Math.max(size.width / 20, view.width * factor));
@@ -1111,6 +1113,7 @@ function bindKeys() {
   svg.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && state.selected) {
       event.stopPropagation();
+      stopPan();
       state.selected = undefined;
       renderDetail();
       draw();

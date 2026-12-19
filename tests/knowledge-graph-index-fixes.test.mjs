@@ -127,6 +127,14 @@ test("host 5,000-file cap warns even when all 5,000 are notes, without blocking 
   const index = createIndex(api);
   await index.rebuild();
   assert.ok(toasts.some((m) => m.includes("Typora 最多返回 5,000 个文件，部分笔记可能未索引")), `应提示宿主 5,000 文件上限，实际：${toasts.join(" | ")}`);
+
+  // hostLimit must not block a newly saved note from joining the index
+  files[`${ROOT}/new-after-cap.md`] = "# 新建";
+  api.document.info = async () => ({ path: `${ROOT}/new-after-cap.md` });
+  api.editor.getMarkdown = async () => "# 新建";
+  await index.updateCurrent();
+  assert.equal((await index.state()).records.length, 5001, "hostLimit 不应阻挡新笔记入图");
+  index.dispose();
 });
 
 test("host 5,000-file cap warns when attachments + notes reach 5,000, and stays silent at 4,999", async () => {

@@ -524,11 +524,19 @@ test("AI suggestion hides stale result when revision, model, maxChars, or scope 
   assert.match(h.output.querySelector(".graph-ai").textContent, /gpt-test/, "结果旁应显示生成模型名");
 
   // Body edit without link change -> revision changes, version stays 1 -> stale result hidden, 0 new AI calls
-  const nextSnap = structuredClone(snap["detail-contexts"]);
-  nextSnap["ctx-1"].graph.revision = "rev-2";
-  h.store.set("detail-contexts", nextSnap);
-  await h.pollRead();
-  assert.doesNotMatch(h.output.querySelector(".graph-ai").textContent, /旧摘要/, "正文变更后旧模型建议不应继续显示");
+  let callsAfter = 0;
+  h.sandbox.sdk.storage.set = async (k, v) => {
+    if (k.startsWith("graph-ai-")) callsAfter++;
+    await origSet(k, v);
+  };
+  for (const patch of [{ revision: "rev-2" }, { aiMaxChars: 6000 }, { aiModel: "gpt-other" }, { scope: "s2" }]) {
+    const nextSnap = structuredClone(snap["detail-contexts"]);
+    Object.assign(nextSnap["ctx-1"].graph, patch);
+    h.store.set("detail-contexts", nextSnap);
+    await h.pollRead();
+    assert.doesNotMatch(h.output.querySelector(".graph-ai").textContent, /旧摘要/, `变更 ${Object.keys(patch)[0]} 后旧模型建议不应继续显示`);
+  }
+  assert.equal(callsAfter, 0, "旧建议失效时不得自动重新调用模型");
 });
 
 test("0.2.0: 1,000 orphan notes in dock are all reachable via search or load-more, and selecting one reveals it on canvas", async () => {
@@ -599,6 +607,23 @@ test("0.2.0: selecting an offscreen node pans it into view without changing zoom
   const after = canvas.getAttribute("viewBox").split(" ").map(Number);
   assert.ok(Math.abs(after[2] - before[2]) < 0.01, "平移居中时不得改变缩放倍率");
   assert.ok(920 >= after[0] && 920 <= after[0] + after[2] && 620 >= after[1] && 620 <= after[1] + after[3], "目标节点应在平移后的视野内");
+
+  // Dragging mid-animation cancels pending pan frames so canvas never snaps back
+  let queuedFrame;
+  let canceled = false;
+  h.sandbox.performance = { now: () => 1000 };
+  h.sandbox.requestAnimationFrame = (fn) => { queuedFrame = fn; return 42; };
+  h.sandbox.cancelAnimationFrame = (id) => { if (id === 42) { canceled = true; queuedFrame = undefined; } };
+  const aBtn = h.output.querySelectorAll(".tree-item").find((b) => b.textContent.includes("a"));
+  aBtn.click();
+  assert.ok(queuedFrame, "应启动平滑平移帧");
+  canvas.dispatchEvent({ type: "pointerdown", pointerId: 9, clientX: 200, clientY: 200 });
+  assert.equal(canceled, true, "拖动开始时必须取消进行中的平移动画");
+  canvas.dispatchEvent({ type: "pointermove", pointerId: 9, clientX: 240, clientY: 200 });
+  const dragged = canvas.getAttribute("viewBox").split(" ").map(Number);
+  canvas.dispatchEvent({ type: "pointerup", pointerId: 9, clientX: 240, clientY: 200 });
+  assert.equal(queuedFrame, undefined);
+  assert.deepEqual(canvas.getAttribute("viewBox").split(" ").map(Number), dragged);
 });
 
 test("0.2.1: search Enter/Shift+Enter cycles matches (ignoring IME composing), canvas gestures, and clearable folder filter pill", async () => {
