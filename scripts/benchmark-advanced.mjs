@@ -7,6 +7,7 @@ import { scanSlides } from "../advanced/ignorance.advanced/slides/checks.js";
 import { splitSlides, visibleOverviewIndices, slideLayout, parseInline, headingText } from "../advanced/ignorance.advanced/slides/core.js";
 import { parseChart } from "../advanced/ignorance.advanced/slides/chart-source.js";
 import { renderChartSvg } from "../advanced/ignorance.advanced/slides/charts.js";
+import { renderMermaidSvg } from "../advanced/ignorance.advanced/slides/diagrams.js";
 
 const warmups = 5;
 const runs = 30;
@@ -67,7 +68,7 @@ for (let i = 0; i < 100; i++) {
   mixedSlideBlocks.push(
     blocks[i * 2], blocks[i * 2 + 1],
     { id: `chart${i}`, type: "fences", attrs: { lang: "chart" }, text: "type: bar\n甲, 3\n乙, 5" },
-    { id: `diagram${i}`, type: "fences", attrs: { lang: "mermaid" }, text: "classDiagram\n A <|-- B" },
+    { id: `diagram${i}`, type: "fences", attrs: { lang: "mermaid" }, text: "erDiagram\n A ||--o{ B : has" },
     { id: `image${i}`, type: "paragraph", text: "![样例图片](./sample.png)" },
     { id: `code${i}`, type: "fences", attrs: { lang: "js" }, text: "const value = 1;\n".repeat(24) },
   );
@@ -82,6 +83,9 @@ const chartRows = Array.from({ length: 12 }, (_, i) => `维度${i + 1}, ${(i * 3
 const chartSources = ["bar", "line", "area", "stacked", "pie", "donut", "scatter", "radar"].map((type) => `type: ${type}\nseries: 甲, 乙, 丙\n${chartRows}`);
 const chartTheme = { dark: false, accent: "#3b6fd8", foreground: "#222222", background: "#ffffff", border: "#dddddd" };
 cases.push(measure("图表解析与 SVG 绘制", "8 种类型 × 12 行 × 3 系列", () => chartSources.map((source) => renderChartSvg(parseChart(source), chartTheme))));
+const stateSource = "stateDiagram-v2\n direction LR\n [*] --> Draft\n Draft --> Review : 提交\n Review --> Draft : 退回\n Review --> Done : 通过\n Done --> [*]";
+const classSource = "classDiagram\n class Document {\n <<abstract>>\n +string title\n +save()\n }\n class SlideDeck {\n -int index\n +next()\n }\n Document <|-- SlideDeck : 派生\n SlideDeck *-- Slide : 包含";
+cases.push(measure("Mermaid 状态图与类图绘制", "各 1 幅典型图", () => [renderMermaidSvg(stateSource, chartTheme), renderMermaidSvg(classSource, chartTheme)]));
 cases.push(measure("演示检查扫描", "100 页 / 600 块 / 300 条检查结果", () => scanSlides(mixedSlides)));
 for (const count of [10, 100]) {
   const sampleSlides = mixedSlides.slice(0, count);
