@@ -48,18 +48,29 @@ def readable(fg, bg, toward, target=4.5):
     return fg
 
 
+def readable_on_tint(fg, bg, tint_ratio, toward, target=4.5):
+    cur = fg
+    t = 0.0
+    while contrast(cur, mix(bg, cur, tint_ratio)) < target and t < 1:
+        t += 0.02
+        cur = mix(fg, toward, t)
+    return cur
+
+
 out = ['[variants.palette]', 'label = "配色"', 'default = "azure"', '']
 for pid, label, accent, lp, dp, li, di in PRESETS:
-    la = readable(accent, lp, "#000000")
+    la = readable_on_tint(readable(accent, lp, "#000000"), lp, 0.07, "#000000", 4.5)
     da = readable(mix(accent, "#FFFFFF", 0.35), dp, "#FFFFFF", 5.0)
+    lm = readable(mix(li, lp, 0.42), lp, li, 4.5)
+    dm = readable(mix(di, dp, 0.4), dp, di, 4.5)
     mode = {
-        "light": dict(bg=lp, text=li, heading=li, muted=mix(li, lp, 0.42), accent=la, link=la,
+        "light": dict(bg=lp, text=li, heading=li, muted=lm, accent=la, link=la,
                       surface=mix(lp, la, 0.04), **{"surface-hover": mix(lp, la, 0.08)},
                       **{"code-bg": mix(lp, li, 0.035), "inline-code-bg": mix(lp, la, 0.07)},
                       border=mix(lp, li, 0.11), highlight=mix(lp, "#F5C518", 0.32),
                       selection=mix(lp, la, 0.18), caret=la,
                       **{"diagram-fill": mix(lp, li, 0.05), "diagram-border": mix(lp, li, 0.28)}),
-        "dark": dict(bg=dp, text=di, heading=di, muted=mix(di, dp, 0.4), accent=da, link=da,
+        "dark": dict(bg=dp, text=di, heading=di, muted=dm, accent=da, link=da,
                      surface=mix(dp, da, 0.06), **{"surface-hover": mix(dp, da, 0.11)},
                      **{"code-bg": mix(dp, "#000000", 0.18), "inline-code-bg": mix(dp, da, 0.12)},
                      border=mix(dp, di, 0.16), highlight=mix(dp, "#F5C518", 0.28),
