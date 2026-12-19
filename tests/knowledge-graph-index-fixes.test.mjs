@@ -203,4 +203,14 @@ test("continuous edits do not rewrite the main index file repeatedly, yet update
   // Wait for debounced flush -> main cache written at most once
   await new Promise((r) => setTimeout(r, 90));
   assert.equal(mainWrites, 2, "停止输入后应最多合并写入主缓存 1 次");
+
+  // Switching to another note flushes previous note's live overlay before recording the new note
+  markdown = "# 甲\n\n切走前编辑";
+  await index.updateCurrent();
+  assert.equal(mainWrites, 2);
+  active = `${ROOT}/b.md`;
+  markdown = "# 乙\n\n新编辑 [[a]]";
+  await index.updateCurrent();
+  assert.equal(mainWrites, 3, "切换到另一篇笔记时应把上一篇草稿合并写回主缓存");
+  index.dispose();
 });

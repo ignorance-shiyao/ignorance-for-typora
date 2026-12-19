@@ -549,6 +549,13 @@ test("0.2.0: 1,000 orphan notes in dock are all reachable via search or load-mor
   mode.dispatchEvent({ type: "change" });
 
   h.output.querySelector(".dock-toggle").click();
+  // Load-more pagination without searching reaches past item 60
+  assert.equal(h.output.querySelectorAll(".dock-list .pill-link").length, 60);
+  const moreBtn = h.output.querySelector(".dock-more");
+  assert.ok(moreBtn, "超过 60 篇孤立笔记时应有显示更多按钮");
+  moreBtn.click();
+  assert.equal(h.output.querySelectorAll(".dock-list .pill-link").length, 120);
+
   const dockInput = h.output.querySelector(".dock-search");
   assert.ok(dockInput, "孤立笔记超过 60 篇时胶囊内应提供筛选框");
   dockInput.value = "o0999";
@@ -636,8 +643,22 @@ test("0.2.1: search Enter/Shift+Enter cycles matches (ignoring IME composing), c
   canvas.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: pB.clientX + 20, clientY: pB.clientY });
   assert.notEqual(h.output.querySelector(".graph-detail h2").textContent, "乙", "从节点起手拖动时只平移不选中");
 
-  // Double-click blank resets viewBox (fit)
+  // Single click on blank canvas clears selection back to current note "甲"
+  const treeB = h.output.querySelectorAll(".tree-item").find((b) => b.textContent.includes("乙"));
+  treeB.click();
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "乙");
+  canvas.dispatchEvent({ type: "pointerdown", pointerId: 2, clientX: 5, clientY: 5 });
+  canvas.dispatchEvent({ type: "pointerup", pointerId: 2, clientX: 5, clientY: 5 });
+  assert.equal(h.output.querySelector(".graph-detail h2").textContent, "甲", "单击画布空白应取消选中回到当前笔记");
+
+  // Zoom in then double-click blank resets viewBox (fit)
+  const initialVw = canvas.getAttribute("viewBox").split(" ").map(Number)[2];
+  h.output.querySelector('button[aria-label="放大"]').click();
+  const zoomedVw = canvas.getAttribute("viewBox").split(" ").map(Number)[2];
+  assert.ok(zoomedVw < initialVw);
   canvas.dispatchEvent({ type: "dblclick", clientX: 5, clientY: 5 });
+  const resetVw = canvas.getAttribute("viewBox").split(" ").map(Number)[2];
+  assert.ok(Math.abs(resetVw - initialVw) < 0.01, "双击画布空白应重置适应画布");
 
   // Folder filter pill is visible and clears filter on click
   const docsShare = h.output.querySelectorAll(".share-part").find((b) => b.title.startsWith("资料"));
