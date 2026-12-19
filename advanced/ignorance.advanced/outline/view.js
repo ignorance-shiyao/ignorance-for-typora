@@ -64,7 +64,7 @@ async function refresh() {
 branchMode.addEventListener("click", () => { mode = "branch"; update(snapshot); });
 depthMode.addEventListener("click", () => { mode = "depth"; update(snapshot); });
 select.addEventListener("click", () => { preview.focus(); preview.select(); });
-sdk.onDocument(({ blocks }) => {
+sdk.onDocument(({ blocks, switched }) => {
   blocksById = new Map(blocks.map((block) => [block.id, block]));
   if (sdk.capabilities?.toolbar && !toolbar) {
     toolbar = sdk.Toolbar({
@@ -78,7 +78,7 @@ sdk.onDocument(({ blocks }) => {
       })],
     });
   }
-  if (blocks[0]?.id === active) return;
+  if (!switched && blocks[0]?.id === active) return;
   active = blocks[0]?.id;
   snapshot = undefined;
   update();
