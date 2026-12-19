@@ -1,4 +1,4 @@
-// 三类索引边界探针：切换工作区、放弃未保存草稿、删除文件。
+// 索引边界探针：切换工作区、放弃未保存草稿、删除文件、外部新增文件、双窗口草稿隔离。
 // 用内存中的合成工作区模拟 Typora API，只验证 vault-core 的索引逻辑，不代表 Typora 宿主表现。
 // 文件列表核对间隔设为 0，实际插件按 5 秒间隔核对。
 // 用法：node scripts/probe-index-boundaries.mjs [日志路径]
@@ -122,6 +122,44 @@ function record(boundary, step, actual, expected) {
   record("删除文件", "删除后（未重建）", paths(await ready(index)), ["甲.md"]);
   await index.rebuild();
   record("删除文件", "删除后（重建索引）", paths(await ready(index)), ["甲.md"]);
+}
+
+// 4. 外部新增文件自动增量入库
+{
+  const host = fakeHost();
+  host.disk.set("/合成/A/甲.md", "甲");
+  const index = createIndex(host.api, undefined, { reconcileInterval: 0 });
+  await index.rebuild();
+  host.disk.set("/合成/A/新增.md", "外部新增");
+  record("新增文件", "外部新增后（未重建）", paths(await ready(index)), ["新增.md", "甲.md"]);
+  record("新增文件", "外部新增内容可读", bodyOf(await ready(index), "新增.md"), "外部新增");
+}
+
+// 5. 双窗口草稿互不清除，停用或退回单窗口后清理
+{
+  const host = fakeHost();
+  host.disk.set("/合成/A/甲.md", "甲已保存");
+  host.disk.set("/合成/A/乙.md", "乙已保存");
+  let openWindows = [{ id: "w1" }, { id: "w2" }];
+  const baseRuntime = host.api.runtime;
+  const runtime = { ...baseRuntime, windows: async () => openWindows };
+  const winA = createIndex({
+    ...host.api,
+    runtime,
+    document: { info: async () => ({ path: "/合成/A/甲.md" }) },
+    editor: { getMarkdown: async () => "甲草稿" },
+  }, undefined, { reconcileInterval: 0 });
+  const winB = createIndex({
+    ...host.api,
+    runtime,
+    document: { info: async () => ({ path: "/合成/A/乙.md" }) },
+    editor: { getMarkdown: async () => "乙已保存" },
+  }, undefined, { reconcileInterval: 0 });
+  await winA.rebuild();
+  await winA.updateCurrent();
+  record("双窗口草稿", "窗口 B 核对保留窗口 A 草稿", bodyOf(await ready(winB), "甲.md"), "甲草稿");
+  openWindows = [{ id: "w2" }];
+  record("双窗口草稿", "窗口 A 关闭后窗口 B 清理残留草稿", bodyOf(await ready(winB), "甲.md"), "甲已保存");
 }
 
 const lines = results.map((item) => JSON.stringify(item));

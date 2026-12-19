@@ -10,8 +10,11 @@ import { registerSearch } from "./index/search-controller.js";
 import { parseTaskQuery, runTasks, weekTasks } from "./index/tasks.js";
 import { parseTrack, runTrack } from "./index/track.js";
 
+let activeIndex;
+
 export function activate(ctx) {
   const index = createIndex(typora);
+  activeIndex = index;
 
   registerIndexFence(typora, index, ctx.subscriptions, "query", parseQuery, runQuery, "views/query.html");
   registerIndexFence(typora, index, ctx.subscriptions, "tasks", parseTaskQuery, runTasks, "views/tasks.html");
@@ -95,4 +98,10 @@ export function activate(ctx) {
       },
     },
   );
+}
+
+export async function deactivate() {
+  const current = activeIndex;
+  activeIndex = undefined;
+  await current?.dispose?.();
 }

@@ -1,8 +1,8 @@
 import { parseVaultNote } from "./parse.js";
 
-const MAX_FILES = 5000;
-const MAX_DEPTH = 8;
-const NOTE_EXTENSION = /\.(?:md|markdown)$/i;
+export const MAX_FILES = 5000;
+export const MAX_DEPTH = 8;
+export const NOTE_EXTENSION = /\.(?:md|markdown)$/i;
 
 const FIRMLINK = /^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/;
 

@@ -348,3 +348,198 @@ test("窄侧栏里任务列保留最小宽度，不被其他列挤成逐字换�
   const css = await readFile(new URL(WORKSPACE + "views/tasks.css", import.meta.url), "utf8");
   assert.match(css, /td:nth-child\(2\) \{[^}]*min-width: 8em;[^}]*overflow-wrap: break-word;[^}]*\}/);
 });
+
+test("0.1.1：核对文件列表时自动增量索引外部新增笔记，跳过排除目录与非笔记文件且不重读旧文件", async () => {
+  const { createIndex } = await import("../packages/vault-core/controller.js");
+  const disk = new Map([["/库/甲.md", "# 甲\n旧内容"]]);
+  const meta = new Map();
+  const files = new Map();
+  const readCalls = [];
+  const api = {
+    settings: { get: (k) => (k === "excludeFolders" ? "templates/" : "") },
+    ui: { toast: async () => {} },
+    runtime: { lock: async (_key, task) => task() },
+    storage: {
+      get: async (key) => meta.get(key),
+      set: async (key, value) => { meta.set(key, value); },
+      files: { readText: async (key) => files.get(key), write: async (key, value) => { files.set(key, value); } },
+    },
+    workspace: {
+      folders: async () => ["/库"],
+      listFiles: async () => [...disk.keys()],
+      readFile: async (file) => {
+        readCalls.push(file);
+        if (!disk.has(file)) throw new Error("ENOENT");
+        return disk.get(file);
+      },
+    },
+    document: { info: async () => undefined },
+    editor: { getMarkdown: async () => "" },
+  };
+  const index = createIndex(api, undefined, { reconcileInterval: 0 });
+  await index.rebuild();
+  readCalls.length = 0;
+
+  // 在 Typora 外部新增一篇合法笔记、一篇排除目录笔记和一个非笔记文件
+  disk.set("/库/新增.md", "# 新增\n来自外部");
+  disk.set("/库/templates/模板.md", "# 不应入库");
+  disk.set("/库/图片.png", "binary");
+
+  const state = await index.state();
+  assert.deepEqual(state.records.map((r) => r.path).sort(), ["新增.md", "甲.md"]);
+  assert.equal(state.records.find((r) => r.path === "新增.md").headings[0].text, "新增");
+  assert.deepEqual(readCalls, ["/库/新增.md"], "只应读取新增的合法笔记，不重读已有文件");
+});
+
+test("0.1.1：双窗口下互不清除对方未保存草稿与未保存新笔记，窗口关闭后正常清理", async () => {
+  const { createIndex } = await import("../packages/vault-core/controller.js");
+  const disk = new Map([
+    ["/库/甲.md", "甲已保存"],
+    ["/库/乙.md", "乙已保存"],
+  ]);
+  const meta = new Map();
+  const files = new Map();
+  const locks = new Map();
+  let openWindows = [{ id: "w1" }, { id: "w2" }];
+  const shared = {
+    settings: { get: () => "" },
+    ui: { toast: async () => {} },
+    runtime: {
+      windows: async () => openWindows,
+      lock(key, task) {
+        const next = (locks.get(key) ?? Promise.resolve()).then(task, task);
+        locks.set(key, next.catch(() => {}));
+        return next;
+      },
+    },
+    storage: {
+      get: async (key) => meta.get(key),
+      set: async (key, value) => { meta.set(key, value); },
+      files: { readText: async (key) => files.get(key), write: async (key, value) => { files.set(key, value); } },
+    },
+    workspace: {
+      folders: async () => ["/库"],
+      listFiles: async () => [...disk.keys()],
+      readFile: async (file) => disk.get(file),
+    },
+  };
+  let docA = "/库/甲.md";
+  let textA = "甲草稿";
+  const winA = createIndex({
+    ...shared,
+    document: { info: async () => (docA ? { path: docA } : undefined) },
+    editor: { getMarkdown: async () => textA },
+  }, undefined, { reconcileInterval: 0 });
+  const winB = createIndex({
+    ...shared,
+    document: { info: async () => ({ path: "/库/乙.md" }) },
+    editor: { getMarkdown: async () => "乙已保存" },
+  }, undefined, { reconcileInterval: 0 });
+
+  await winA.rebuild();
+  await winA.updateCurrent();
+  // 窗口 A 另开一份未保存新笔记
+  docA = "/库/草稿新建.md";
+  textA = "未保存新笔记";
+  await winA.updateCurrent();
+  // 窗口 A 切回甲.md 并再次写入甲草稿（模拟两窗口各自有未保存草稿场景：先验证 B 核对不误删 A 的未保存新笔记）
+  const afterB = await winB.state();
+  assert.ok(afterB.records.some((r) => r.path === "草稿新建.md"), "双窗口下 B 核对不应删除 A 的未保存新笔记");
+  assert.equal(afterB.records.find((r) => r.path === "甲.md")?.body, "甲草稿", "双窗口下 B 核对不应清除 A 的未保存草稿");
+
+  // 窗口 A 自己切换文档时，清理自己不再打开的旧草稿（甲.md），但保留自己当前打开的草稿新建.md
+  const afterA = await winA.state();
+  assert.equal(afterA.records.find((r) => r.path === "甲.md")?.body, "甲已保存", "窗口 A 应清理自己不再打开的甲.md 草稿");
+  assert.ok(afterA.records.some((r) => r.path === "草稿新建.md"), "窗口 A 当前打开的草稿新建.md 保持存在");
+
+  // 窗口 A 关闭（只剩单窗口 B）：B 核对时应清理已关闭窗口残留的草稿新建.md
+  openWindows = [{ id: "w2" }];
+  const afterClose = await winB.state();
+  assert.deepEqual(afterClose.records.map((r) => r.path).sort(), ["乙.md", "甲.md"]);
+});
+
+test("0.1.1：三窗口下某窗口正常停用（dispose）后，其残留草稿立即清理，不影响其余窗口草稿", async () => {
+  const { createIndex } = await import("../packages/vault-core/controller.js");
+  const disk = new Map([["/库/甲.md", "甲已保存"], ["/库/乙.md", "乙已保存"]]);
+  const meta = new Map();
+  const files = new Map();
+  const locks = new Map();
+  const openWindows = [{ id: "w1" }, { id: "w2" }, { id: "w3" }];
+  const shared = {
+    settings: { get: () => "" },
+    ui: { toast: async () => {} },
+    runtime: {
+      windows: async () => openWindows,
+      lock(key, task) {
+        const next = (locks.get(key) ?? Promise.resolve()).then(task, task);
+        locks.set(key, next.catch(() => {}));
+        return next;
+      },
+    },
+    storage: {
+      get: async (key) => meta.get(key),
+      set: async (key, value) => { meta.set(key, value); },
+      files: { readText: async (key) => files.get(key), write: async (key, value) => { files.set(key, value); } },
+    },
+    workspace: {
+      folders: async () => ["/库"],
+      listFiles: async () => [...disk.keys()],
+      readFile: async (file) => disk.get(file),
+    },
+  };
+  const winA = createIndex({
+    ...shared,
+    document: { info: async () => ({ path: "/库/甲.md" }) },
+    editor: { getMarkdown: async () => "甲草稿" },
+  }, undefined, { reconcileInterval: 0 });
+  const winB = createIndex({
+    ...shared,
+    document: { info: async () => ({ path: "/库/乙.md" }) },
+    editor: { getMarkdown: async () => "乙草稿" },
+  }, undefined, { reconcileInterval: 0 });
+  await winA.rebuild();
+  await winA.updateCurrent();
+  await winB.updateCurrent();
+  await winA.dispose();
+  const afterDispose = await winB.state();
+  assert.equal(afterDispose.records.find((r) => r.path === "甲.md")?.body, "甲已保存");
+  assert.equal(afterDispose.records.find((r) => r.path === "乙.md")?.body, "乙草稿");
+});
+
+test("0.1.1：外部修改已索引笔记内容后，未重建前沿用缓存，重建索引后同步新内容", async () => {
+  const { createIndex } = await import("../packages/vault-core/controller.js");
+  const disk = new Map([["/库/甲.md", "# 甲\n初始内容"]]);
+  const meta = new Map();
+  const files = new Map();
+  const readCalls = [];
+  const api = {
+    settings: { get: () => "" },
+    ui: { toast: async () => {} },
+    runtime: { lock: async (_key, task) => task() },
+    storage: {
+      get: async (key) => meta.get(key),
+      set: async (key, value) => { meta.set(key, value); },
+      files: { readText: async (key) => files.get(key), write: async (key, value) => { files.set(key, value); } },
+    },
+    workspace: {
+      folders: async () => ["/库"],
+      listFiles: async () => [...disk.keys()],
+      readFile: async (file) => { readCalls.push(file); return disk.get(file); },
+    },
+    document: { info: async () => undefined },
+    editor: { getMarkdown: async () => "" },
+  };
+  const index = createIndex(api, undefined, { reconcileInterval: 0 });
+  await index.rebuild();
+  readCalls.length = 0;
+
+  // 其他软件直接修改磁盘内容（listFiles 不带修改时间，不做全库重读）
+  disk.set("/库/甲.md", "# 甲\n外部修改后的内容");
+  const beforeRebuild = await index.state();
+  assert.equal(beforeRebuild.records[0].body, "# 甲\n初始内容");
+  assert.deepEqual(readCalls, [], "未重建索引前不应重读已索引文件");
+
+  await index.rebuild();
+  const afterRebuild = await index.state();
+  assert.equal(afterRebuild.records[0].body, "# 甲\n外部修改后的内容");
+});

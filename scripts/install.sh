@@ -30,3 +30,26 @@ fi
 for ext in "$ROOT"/advanced/*/; do
   link "${ext%/}" "$HOME/.config/Typora/Extensions/${ext:t}"
 done
+if [[ "${REMOVE:-}" != 1 ]]; then
+  LEGACY_IDS=(
+    ignorance.property-query
+    ignorance.task-rollup
+    ignorance.value-track
+    ignorance.vault-search
+    ignorance.backlinks
+    ignorance.flashcards
+    ignorance.vault
+  )
+  found_legacy=()
+  for legacy in "${LEGACY_IDS[@]}"; do
+    target="$HOME/.config/Typora/Extensions/$legacy"
+    [[ -L "$target" || -e "$target" ]] && found_legacy+=("$target")
+  done
+  if (( ${#found_legacy[@]} > 0 )); then
+    echo "notice: 检测到旧版独立扩展（已合并至 ignorance.workspace），未自动删除：" >&2
+    for item in "${found_legacy[@]}"; do
+      echo "  - $item" >&2
+    done
+    echo "请先核对设置并完成复习排期导入，再手动移除以上旧扩展，避免重复命令与扫描。" >&2
+  fi
+fi
